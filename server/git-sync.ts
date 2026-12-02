@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { realpath } from 'node:fs/promises';
 import { promisify } from 'node:util';
 
 const exec = promisify(execFile);
@@ -17,8 +18,12 @@ const msg = (e: unknown) => (e as { stderr?: string }).stderr?.trim() || (e inst
  */
 export async function pullLatest(dir: string): Promise<SyncResult> {
   const warnings: string[] = [], notes: string[] = [];
-  try { await git(dir, ['rev-parse', '--is-inside-work-tree']); }
+  let top: string;
+  try { top = await git(dir, ['rev-parse', '--show-toplevel']); }
   catch { return { ok: false, warnings: [`WARNING: ${dir} is not a Git working copy; reading the local inbox only, which may be stale.`], notes }; }
+  // The data folder must be its own repository, never a subfolder of another (e.g. the app's own repo).
+  const norm = async (p: string) => (await realpath(p)).replace(/\\/g, '/').replace(/\/$/, '').toLowerCase();
+  if (await norm(top) !== await norm(dir)) return { ok: false, warnings: [`WARNING: ${dir} is not its own Git repository (it is inside ${top}); not pulling. Reading the local inbox only, which may be stale.`], notes };
 
   try { await git(dir, ['fetch', '--prune']); }
   catch (e) { warnings.push(`WARNING: git fetch failed (${msg(e)}). The inbox may be stale.`); }

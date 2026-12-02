@@ -29,7 +29,7 @@ Failed records with `transient: true` (for example ArcGIS "Product License has n
 
 ## 4. Write the reply
 
-Write JSON to a temp file, then run `npm run cli -- reply <file>`. The command rejects replies that break the rules. Format:
+Write the JSON to `logs/replies/<AI id>-<n>.json`, then run `npm run cli -- reply logs/replies/<AI id>-<n>.json`. The command rejects replies that break the rules. Format:
 
 ```json
 {

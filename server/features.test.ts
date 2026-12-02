@@ -100,6 +100,10 @@ describe('AI Host pull', () => {
     expect(await readFile(path.join(host, 'local-note.txt'), 'utf8')).toBe('uncommitted');
     expect(await readFile(path.join(host, 'seed.txt'), 'utf8')).toBe('locally edited');
   }, 30_000);
+  it('refuses to pull when the data folder is only a subfolder of another repository', async () => {
+    const root = await temp(); execFileSync('git', ['init', '-q', root]); const data = path.join(root, 'data'); await mkdir(data);
+    const result = await pullLatest(data); expect(result.ok).toBe(false); expect(result.warnings[0]).toMatch(/not its own Git repository/);
+  });
   it('warns instead of skipping silently when the folder is not a Git working copy', async () => {
     const result = await pullLatest(await temp()); expect(result.ok).toBe(false); expect(result.warnings[0]).toMatch(/WARNING/);
   });
