@@ -1,0 +1,75 @@
+import { config } from './config.js';
+import { actionRecord, dependentsToCancel, EmptyScopeError, isTransientError, resolveAutoTarget, runName, startBlocker, validateAction, validateTarget } from './actions.js';
+import { adapter } from './adapter.js';
+import { publish } from './relay.js';
+import { publishRuns } from './runs.js';
+import { store, type RequestView } from './store.js';
+import type { Action, ActionRecord, ExecTarget } from './model.js';
+
+type Approval = { approval: 'manual' | 'auto'; workspaceSource: ActionRecord['workspaceSource'] };
+const busy = new Set<string>();
+const allActions = (request: RequestView) => request.replies.flatMap((r) => r.actions) as Action[];
+
+/** Runs one approved action. Manual and auto approval both go through here. */
+export async function executeAction(request: RequestView, action: Action, rawTarget: unknown, how: Approval, notify: () => void): Promise<ActionRecord> {
+  const key = `${request.uid}/${action.aid}`; if (busy.has(key)) throw new Error(`Action ${action.aid} is already starting.`);
+  busy.add(key);
+  try {
+    validateAction(action);
+    const blocker = startBlocker(action, request.actionRecords); if (blocker) throw new Error(blocker);
+    const target: ExecTarget = action.type === 'run' ? validateTarget(action, rawTarget) : { workspace: '-', version: config.version };
+    const scope = { workspace: target.workspace, version: target.version, approval: how.approval, workspaceSource: how.workspaceSource };
+    const note = how.approval === 'auto' ? `Auto-approved on ${target.version} (${how.workspaceSource === 'request-history' ? 'last manual approval for this request' : 'your last manual approval'})` : `Approved by user on ${target.version}`;
+    await store.append('actions', actionRecord(request.uid, action.aid, 'approved', note, scope)); notify();
+    await store.append('actions', actionRecord(request.uid, action.aid, 'running', 'Started through GIS runner', scope)); notify();
+    let record: ActionRecord;
+    try {
+      const result = await adapter.run(action, target, request.scopeTag);
+      const name = runName(result.runTag, request.scopeTag);
+      record = actionRecord(request.uid, action.aid, 'done', result.lastLogLine, { ...scope, runTag: result.runTag, runDir: result.runDir, runName: name, producedBy: result.producedBy, loadedCounts: result.loadedCounts, result: { outputs: result.outputs } });
+      await store.append('actions', record);
+      await publishRuns(store, config.runsDir, config.machine, { [result.runTag]: { requestUid: request.uid, actionAid: action.aid, runName: name } });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Run failed';
+      const transient = !(error instanceof EmptyScopeError) && isTransientError(message);
+      record = actionRecord(request.uid, action.aid, 'failed', transient ? `Transient platform error (retry offered): ${message}` : message,
+        { ...scope, transient, loadedCounts: error instanceof EmptyScopeError ? error.loadedCounts : undefined });
+      await store.append('actions', record);
+    }
+    await cancelDependents(request.uid);
+    await publish('ai-request'); notify();
+    return record;
+  } finally { busy.delete(key); }
+}
+
+/** Cancels proposed actions whose dependency failed, was rejected, or was cancelled. */
+export async function cancelDependents(requestUid: string) {
+  for (let pass = 0; pass < 10; pass++) {
+    const request = (await store.view()).find((r) => r.uid === requestUid); if (!request) return;
+    const cancel = dependentsToCancel(allActions(request), request.actionRecords); if (!cancel.length) return;
+    for (const { action, reason } of cancel) await store.append('actions', actionRecord(request.uid, action.aid, 'cancelled', reason));
+  }
+}
+
+/**
+ * Starts eligible read-only actions without a click. Each needs a resolvable workspace; if none can be
+ * resolved the action waits for a person. Dependent actions wait until their dependency is Done.
+ */
+export async function autoApproveSweep(notify: () => void, log: (line: string) => void = console.log, tried = new Set<string>()): Promise<void> {
+  if (!config.autoApprove.enabled) return;
+  const view = await store.view(); const allRecords = view.flatMap((r) => r.actionRecords);
+  for (const request of view.filter((r) => r.state === 'waiting-user' || r.state === 'waiting-ai')) {
+    for (const action of allActions(request)) {
+      if (action.targetMachine !== config.machine || action.mode !== 'read' || action.type !== 'run' || !config.autoApprove.tools.includes(action.tool)) continue;
+      const key = `${request.uid}/${action.aid}`; if (tried.has(key)) continue;
+      if (request.actionRecords.some((r) => r.actionAid === action.aid)) continue; // auto never retries; a person does
+      if (startBlocker(action, request.actionRecords)) continue;
+      const resolved = resolveAutoTarget(allRecords, request.uid);
+      tried.add(key);
+      if (!resolved.target) { log(`Auto-approve ${request.id}/${action.aid}: ${resolved.reason}`); continue; }
+      log(`Auto-approving ${request.id}/${action.aid} on ${resolved.target.workspace} @ ${resolved.target.version} (${resolved.source}).`);
+      await executeAction(request, action, resolved.target, { approval: 'auto', workspaceSource: resolved.source }, notify).catch((e) => log(`Auto-approve ${request.id}/${action.aid} failed to start: ${e instanceof Error ? e.message : e}`));
+      return autoApproveSweep(notify, log, tried); // re-read: records changed
+    }
+  }
+}

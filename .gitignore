@@ -1,0 +1,10 @@
+node_modules/
+dist/
+data/
+logs/
+.env
+*.local
+debug.log
+*.tsbuildinfo
+server/.ai-host.lock
+runs/

@@ -1,0 +1,74 @@
+# GIS AI Assist
+
+Windows-first implementation of the request → unattended AI → human-approved GIS action loop in the BRD.
+
+## Run locally
+
+```powershell
+Copy-Item .env.example .env
+npm install
+npm run dev
+```
+
+Open `http://localhost:5173`. Data is stored as append-only JSON in `data/` and is intentionally ignored by Git.
+
+## AI host
+
+Configure the relay and AI command in `.env`, then run:
+
+```powershell
+npm run ai-host
+```
+
+The host takes a single-instance lock, performs a catch-up inbox check, listens for content-free `ai-request` signals, runs a periodic fallback check, and writes readable daily logs plus raw round output.
+
+**It always pulls first.** Before every inbox read, the host fast-forwards the `data/` working copy to its upstream. If there are uncommitted local files, it stashes them, pulls, and restores them. A conflict, a diverged branch, a failed fetch, or a missing upstream is logged as a `WARNING:` line. The pull is never skipped silently.
+
+The AI round runs the `/gis-ai-inbox` command ([.claude/commands/gis-ai-inbox.md](.claude/commands/gis-ai-inbox.md)) and uses the CLI:
+
+```powershell
+npm run cli -- inbox              # requests waiting for AI, with evidence checks
+npm run cli -- evidence AI0001    # is each completed run usable as evidence?
+npm run cli -- reply reply.json   # validate and append a sectioned reply
+```
+
+## Rules the core enforces
+
+| Rule | Where |
+|---|---|
+| Every query/run/fix carries an explicit workspace/version, stored in the action record. Manual approval uses the version chosen in the app. Auto approval uses this request's last manual version on this machine, else the user's last manual version, else it waits for a person. | `actions.ts` (`validateTarget`, `resolveAutoTarget`), `runner.ts` |
+| A run that loads 0 features of a required entity stops and writes no report. Result records include loaded counts per entity. | `actions.ts` (`assertScopeLoaded`), `adapter.ts` |
+| A run's result is evidence only if its workspace is the requester's, its counts are not 0, and it was published by the machine that produced it. | `evidence.ts` |
+| Only the machine that produced a run publishes it. Runs already published by another machine are skipped. | `runs.ts` |
+| `dependsOn`: a dependent action never starts until its dependency is Done, and it is cancelled if that dependency fails or is rejected. Known transient platform errors are offered for retry. | `actions.ts`, `runner.ts` |
+| Replies use headed sections and a 4-line status block. Older replies are mapped onto the same sections. | `reply-format.ts`, `model.ts` |
+| Trace/check logs use fixed tags, one step per line, strict hop → path → branch → root evaluation, and "possible X" labels for features that fail an entity filter. | `trace.ts` |
+
+## Architecture
+
+- `server/store.ts`: append-only file store and derived lifecycle state
+- `server/relay.ts`: content-free ntfy publisher/subscriber
+- `server/ai-host.ts` + `server/git-sync.ts`: debounced, single-round unattended listener that always pulls first
+- `server/actions.ts`: target, version, catalogue, schema, workspace, ordering, and write-scope guards
+- `server/runner.ts`: the single execution path for manual and auto approval
+- `server/adapter.ts`: GIS platform boundary; currently a safe mock runner
+- `server/runs.ts`, `server/evidence.ts`: run provenance and evidence checks
+- `server/trace.ts`: trace/check log format and strict evaluation
+- `server/packs.ts`: Data QC, data migration, and geoprocessing starter packs
+- `src/`: live React requester UI
+
+The mock adapter makes the full approval/result loop demonstrable without ArcGIS Pro. Replace it with an `arcpy` sidecar that implements `GisAdapter`. Action validation stays in the core and runs before the adapter is called. The sidecar must:
+
+- open the given workspace/version explicitly;
+- call the empty-scope guard before writing a report;
+- write `runs/<tag>/manifest.json` with `producedBy`;
+- log traces in the `trace.ts` format.
+
+## Production configuration
+
+- Set a long random relay topic.
+- Use a private Git remote for `data/`, with an upstream branch set.
+- Run the host as a non-admin account.
+- Give each machine its own `GIS_MACHINE_ID`. Do not copy another machine's `runs/` folder; its runs will not be published.
+- Replace the mock adapter before connecting real GIS data.
+- Never put connection files or credentials in the data directory.

@@ -1,0 +1,87 @@
+import express from 'express';
+import cors from 'cors';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { config } from './config.js';
+import { store } from './store.js';
+import { packs, findPack } from './packs.js';
+import { scrubSecrets } from './security.js';
+import { publish } from './relay.js';
+import { actionRecord } from './actions.js';
+import { adapter } from './adapter.js';
+import { autoApproveSweep, cancelDependents, executeAction } from './runner.js';
+import { publishRuns } from './runs.js';
+import { RequestSchema, type Action } from './model.js';
+
+const app = express(); const clients = new Set<express.Response>();
+app.use(cors()); app.use(express.json({ limit: '2mb' }));
+const emit = (event = 'change') => { for (const client of clients) client.write(`event: ${event}\ndata: ${JSON.stringify({ at: new Date().toISOString() })}\n\n`); };
+const asyncRoute = (fn: express.RequestHandler): express.RequestHandler => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+
+app.get('/api/health', (_req, res) => res.json({ ok: true, version: config.version, machine: config.machine, user: config.user, relay: config.relay.enabled ? 'connected' : 'fallback', host: 'unknown', autoApprove: config.autoApprove }));
+app.get('/api/packs', (_req, res) => res.json(packs.map((p) => ({ ...p, tools: p.tools.map(({ parameters: _parameters, requiredEntities: _required, ...tool }) => tool) }))));
+app.get('/api/requests', asyncRoute(async (_req, res) => res.json(await store.view())));
+app.get('/api/events', (req, res) => { res.set({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' }); res.flushHeaders(); res.write(`event: ready\ndata: {}\n\n`); clients.add(res); req.on('close', () => clients.delete(res)); });
+
+app.post('/api/requests', asyncRoute(async (req, res) => {
+  const pack = findPack(String(req.body.pack)); if (!pack) return res.status(400).json({ error: 'Unknown domain pack' });
+  const now = new Date().toISOString(); const captured = await adapter.capture(String(req.body.source || 'manual'), req.body.snapshot || {});
+  const scopeTag = String(req.body.scopeTag || '').trim() || undefined;
+  const record = RequestSchema.parse({ id: await store.nextId('AI'), uid: randomUUID(), pack: pack.id, source: req.body.source || 'manual', question: req.body.question, scopeTag,
+    snapshot: scrubSecrets(captured, pack.denyFields), screenshots: req.body.screenshots || [], state: 'waiting-ai', waitingReason: 'New request', createdBy: config.user, createdAt: now, machine: config.machine, toolVersion: config.version });
+  await store.append('requests', record); const relay = await publish('ai-request'); emit(); res.status(201).json({ record, relay });
+}));
+
+app.post('/api/requests/:uid/close', asyncRoute(async (req, res) => {
+  const requests = await store.requests(); const original = requests.find((r) => r.uid === req.params.uid); if (!original) return res.status(404).json({ error: 'Request not found' });
+  const closed = { ...original, uid: randomUUID(), state: 'closed' as const, question: `[Closure for ${original.id}] ${String(req.body.note || 'Closed by user')}`, createdAt: new Date().toISOString() };
+  await store.append('requests', closed); emit(); res.json(closed);
+}));
+
+const findAction = async (uid: string, aid: string) => {
+  const request = (await store.view()).find((r) => r.uid === uid);
+  const action = request?.replies.flatMap((reply) => reply.actions).find((a) => a.aid === aid) as Action | undefined;
+  return { request, action };
+};
+
+/** Manual approval: runs on the workspace/version chosen in the app. */
+app.post('/api/requests/:uid/actions/:aid/approve', asyncRoute(async (req, res) => {
+  const { request, action } = await findAction(String(req.params.uid), String(req.params.aid));
+  if (!request) return res.status(404).json({ error: 'Request not found' }); if (!action) return res.status(404).json({ error: 'Action not found' });
+  if (action.mode === 'write' && req.body.confirmation !== 'REPAIR') return res.status(400).json({ error: 'Type REPAIR to approve a writing action.' });
+  const record = await executeAction(request, action, { workspace: req.body.workspace, version: req.body.version }, { approval: 'manual', workspaceSource: 'chosen' }, emit);
+  void autoApproveSweep(emit);
+  res.status(record.state === 'done' ? 200 : 500).json(record);
+}));
+
+app.post('/api/requests/:uid/actions/:aid/reject', asyncRoute(async (req, res) => {
+  const note = String(req.body.reason || '').trim(); if (!note) return res.status(400).json({ error: 'A rejection reason is required.' });
+  const record = actionRecord(String(req.params.uid), String(req.params.aid), 'rejected', note); await store.append('actions', record);
+  await cancelDependents(String(req.params.uid)); await publish('ai-request'); emit(); res.json(record);
+}));
+
+app.get('/api/requests/:uid/evidence', asyncRoute(async (req, res) => {
+  const request = (await store.view()).find((r) => r.uid === req.params.uid || r.id === req.params.uid); if (!request) return res.status(404).json({ error: 'Request not found' });
+  res.json({ id: request.id, requester: { workspace: request.snapshot.workspace, version: request.snapshot.version }, evidence: request.evidence });
+}));
+
+/** Defaults to all machines; `?machine=` filters and the response says so, so the UI can show a banner. */
+app.get('/api/dashboard', asyncRoute(async (req, res) => {
+  const all = await store.view(); const machine = typeof req.query.machine === 'string' && req.query.machine && req.query.machine !== 'all' ? req.query.machine : null;
+  const rows = machine ? all.filter((r) => r.machine === machine || r.actionRecords.some((a) => a.machine === machine)) : all;
+  const runs = await store.runs(); const machines = [...new Set([...all.map((r) => r.machine), ...runs.map((r) => r.producedBy)])].sort();
+  const states = Object.fromEntries(['waiting-ai', 'waiting-user', 'running', 'answered', 'closed'].map((s) => [s, rows.filter((r) => r.state === s).length]));
+  res.json({ filtered: machine, machines, total: rows.length, totalAllMachines: all.length, states, actionCount: rows.reduce((n, r) => n + r.actionRecords.length, 0), runCount: (machine ? runs.filter((r) => r.producedBy === machine) : runs).length });
+}));
+
+app.use(express.static(path.resolve('dist'))); app.use((req, res, next) => req.method === 'GET' && !req.path.startsWith('/api/') ? res.sendFile(path.resolve('dist/index.html')) : next());
+app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => { const message = error instanceof Error ? error.message : 'Unexpected error'; console.error(error); res.status(400).json({ error: message }); });
+
+await store.init();
+const sweep = async () => {
+  const outcomes = await publishRuns(store).catch(() => []);
+  for (const o of outcomes.filter((o) => o.outcome.startsWith('skipped-other') || o.outcome === 'skipped-published-by-other')) console.warn(`Run ${o.runTag} not published: ${o.detail}`);
+  await autoApproveSweep(emit).catch((e) => console.error('Auto-approve sweep failed', e));
+};
+setInterval(() => void sweep(), Math.min(config.syncInterval, 60_000)); void sweep();
+app.listen(config.port, () => console.log(`GIS AI Assist ${config.version} listening on http://localhost:${config.port}${config.autoApprove.enabled ? ` (auto-approve: ${config.autoApprove.tools.join(', ')})` : ''}`));

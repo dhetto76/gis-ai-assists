@@ -1,0 +1,95 @@
+import { z } from 'zod';
+import { normalizeReply } from './reply-format.js';
+
+export const RequestState = z.enum(['waiting-ai', 'waiting-user', 'running', 'answered', 'closed']);
+export const ActionState = z.enum(['proposed', 'approved', 'running', 'done', 'failed', 'rejected', 'cancelled']);
+export type RequestState = z.infer<typeof RequestState>;
+export type ActionState = z.infer<typeof ActionState>;
+
+export const SnapshotSchema = z.object({
+  dataset: z.string().max(500).optional(), layer: z.string().max(300).optional(),
+  objectIds: z.array(z.union([z.string(), z.number()])).max(300).default([]),
+  globalIds: z.array(z.string()).max(300).default([]),
+  attributes: z.array(z.record(z.string(), z.unknown())).max(300).default([]),
+  geometry: z.object({ type: z.string().optional(), extent: z.array(z.number()).length(4).optional(), crs: z.string().optional(), length: z.number().optional(), area: z.number().optional() }).default({}),
+  workspace: z.string().max(500).optional(), version: z.string().max(200).optional(),
+  report: z.object({ row: z.string().optional(), node: z.string().optional(), generatedAt: z.string().datetime().optional(), sourceVersion: z.string().optional() }).optional(),
+  run: z.object({ tag: z.string(), folder: z.string().optional(), log: z.string().optional(), report: z.string().optional(), toolVersion: z.string().optional(), scopeTag: z.string().optional() }).optional(),
+}).default({ objectIds: [], globalIds: [], attributes: [], geometry: {} });
+
+export const RequestSchema = z.object({
+  id: z.string().regex(/^AI\d{4,}$/), uid: z.string().uuid(), pack: z.string(),
+  source: z.enum(['manual', 'feature', 'selection', 'layer', 'run', 'run-failed', 'report-row', 'map']),
+  question: z.string().min(3).max(10000), snapshot: SnapshotSchema,
+  /** Scope unit shown on titles and run names, e.g. "SM + BIV". One thread per scope unit. */
+  scopeTag: z.string().max(80).optional(),
+  screenshots: z.array(z.string().regex(/^SS\d{4,}$/)).default([]),
+  state: RequestState, waitingReason: z.string(), createdBy: z.string(), createdAt: z.string().datetime(), machine: z.string(), toolVersion: z.string(),
+});
+export type Request = z.infer<typeof RequestSchema>;
+
+const actionBase = {
+  aid: z.string(), targetMachine: z.string(), requiresVersion: z.string(), scope: z.string(),
+  /** aid of an action that must be Done before this one may start (manual or auto). */
+  dependsOn: z.string().optional(),
+};
+export const RunActionSchema = z.object({
+  ...actionBase, type: z.literal('run'), tool: z.string(), parameters: z.record(z.string(), z.unknown()).default({}),
+  scope: z.string().min(1), mode: z.enum(['read', 'write']),
+});
+export const UpdateActionSchema = z.object({ ...actionBase, type: z.literal('update'), version: z.string(), mode: z.literal('read') });
+export const ActionSchema = z.discriminatedUnion('type', [RunActionSchema, UpdateActionSchema]);
+export type Action = z.infer<typeof ActionSchema>;
+
+/** The workspace/version an action executes against. Required for every run action. */
+export const ExecTargetSchema = z.object({ workspace: z.string().trim().min(1, 'Workspace is required'), version: z.string().trim().min(1, 'Version is required') });
+export type ExecTarget = z.infer<typeof ExecTargetSchema>;
+
+export const EvidenceTag = z.enum(['OK', 'ISSUE', 'VERIFY']);
+export const ReplySectionsSchema = z.object({
+  conclusion: z.string().min(1),
+  failedConnection: z.string().optional(),
+  rootCause: z.object({ classification: z.string().min(1), confidence: z.enum(['high', 'medium', 'low']) }).optional(),
+  evidence: z.array(z.object({ tag: EvidenceTag, text: z.string().min(1) })).default([]),
+  expectedResult: z.string().optional(),
+  recommendation: z.string().optional(),
+  alternative: z.string().optional(),
+  decisionRequired: z.string().optional(),
+});
+export type ReplySections = z.infer<typeof ReplySectionsSchema>;
+
+export const ReplySchema = z.preprocess(normalizeReply, z.object({
+  uid: z.string().uuid(), to: z.string().uuid(),
+  format: z.enum(['sections', 'legacy']).default('sections'),
+  sections: ReplySectionsSchema,
+  // 4-line status block
+  codeUpdated: z.string().default('No'), configUpdated: z.string().default('No'), nextAction: z.string().default('None'), version: z.string(),
+  actions: z.array(ActionSchema).max(10).default([]), via: z.enum(['ai', 'person']), by: z.string(), at: z.string().datetime(), machine: z.string(),
+}));
+export type Reply = z.infer<typeof ReplySchema>;
+
+export const ActionRecordSchema = z.object({
+  uid: z.string().uuid(), requestUid: z.string().uuid(), actionAid: z.string(), state: ActionState, note: z.string().default(''),
+  /** Explicit workspace/version the action ran on. Absent only on legacy, rejected or cancelled records. */
+  workspace: z.string().optional(), version: z.string().optional(),
+  approval: z.enum(['manual', 'auto']).optional(),
+  workspaceSource: z.enum(['chosen', 'request-history', 'user-history']).optional(),
+  runTag: z.string().optional(), runDir: z.string().optional(), runName: z.string().optional(), producedBy: z.string().optional(),
+  /** Features loaded per entity for this run. */
+  loadedCounts: z.record(z.string(), z.number().int().nonnegative()).optional(),
+  transient: z.boolean().optional(),
+  result: z.record(z.string(), z.unknown()).optional(),
+  by: z.string(), at: z.string().datetime(), machine: z.string(), toolVersion: z.string(),
+});
+export type ActionRecord = z.infer<typeof ActionRecordSchema>;
+
+/** A run published to the shared store. Only the producing machine may publish it. */
+export const RunRecordSchema = z.object({
+  uid: z.string().uuid(), runTag: z.string(), producedBy: z.string(), publishedBy: z.string(), requestUid: z.string().uuid().optional(), actionAid: z.string().optional(),
+  workspace: z.string().optional(), version: z.string().optional(), loadedCounts: z.record(z.string(), z.number().int().nonnegative()).default({}),
+  runName: z.string().optional(), at: z.string().datetime(),
+});
+export type RunRecord = z.infer<typeof RunRecordSchema>;
+
+export type ToolEntry = { name: string; label: string; pack: string; mode: 'read' | 'write'; minVersion: string; parameters: z.ZodType; requiredEntities?: (parameters: Record<string, unknown>) => string[] };
+export type DomainPack = { id: string; name: string; description: string; standingRules: string[]; denyFields: string[]; tools: ToolEntry[] };

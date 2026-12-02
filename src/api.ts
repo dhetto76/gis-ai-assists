@@ -1,0 +1,8 @@
+import type { Health, Pack, Request } from './types';
+const json = async <T,>(url: string, init?: RequestInit): Promise<T> => { const response = await fetch(url, { ...init, headers: { 'Content-Type': 'application/json', ...init?.headers } }); const body = await response.json(); if (!response.ok) throw new Error(body.error || body.note || 'Request failed'); return body; };
+export const api = {
+  requests: () => json<Request[]>('/api/requests'), packs: () => json<Pack[]>('/api/packs'), health: () => json<Health>('/api/health'),
+  create: (body: unknown) => json('/api/requests', { method: 'POST', body: JSON.stringify(body) }),
+  approve: (uid: string, aid: string, target: { workspace: string; version: string }, confirmation = '') => json(`/api/requests/${uid}/actions/${aid}/approve`, { method: 'POST', body: JSON.stringify({ ...target, confirmation }) }),
+  reject: (uid: string, aid: string, reason: string) => json(`/api/requests/${uid}/actions/${aid}/reject`, { method: 'POST', body: JSON.stringify({ reason }) }),
+};

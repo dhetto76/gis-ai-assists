@@ -1,0 +1,45 @@
+/**
+ * Tools for the unattended AI round (no GIS access):
+ *   npm run cli -- inbox                 requests waiting for AI, with replies, action records and evidence checks
+ *   npm run cli -- evidence <AI0001>     evidence checks for every completed run on a request
+ *   npm run cli -- reply <file.json>     validate and append a reply (sections format)
+ */
+import { readFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { config } from './config.js';
+import { store } from './store.js';
+import { publish } from './relay.js';
+import { ReplySchema } from './model.js';
+import { lintNewReply } from './reply-format.js';
+
+const [command, arg] = process.argv.slice(2);
+const print = (value: unknown) => process.stdout.write(`${JSON.stringify(value, null, 2)}\n`);
+
+async function main() {
+  if (command === 'inbox') { print((await store.view()).filter((r) => r.state === 'waiting-ai')); return; }
+  if (command === 'evidence') {
+    const request = (await store.view()).find((r) => r.id === arg || r.uid === arg); if (!request) throw new Error(`Request ${arg} not found`);
+    print({ id: request.id, requester: { workspace: request.snapshot.workspace, version: request.snapshot.version }, evidence: request.evidence }); return;
+  }
+  if (command === 'reply') {
+    if (!arg) throw new Error('Usage: npm run cli -- reply <file.json>');
+    const input = JSON.parse(await readFile(arg, 'utf8'));
+    if (!input.sections) throw new Error('New replies must use { sections: { conclusion, ... } }; free-text replies are no longer accepted.');
+    const view = await store.view(); const request = view.find((r) => r.uid === input.to || r.id === input.to); if (!request) throw new Error(`Request ${input.to} not found`);
+    const reply = ReplySchema.parse({ uid: randomUUID(), via: 'ai', by: 'AI Assist', at: new Date().toISOString(), machine: config.machine, version: config.version, ...input, to: request.uid });
+    const { errors, warnings } = lintNewReply(reply.sections, { askerConfirmedFix: input.askerConfirmedFix === true });
+    const known = new Set([...request.replies.flatMap((r) => r.actions.map((a) => a.aid)), ...reply.actions.map((a) => a.aid)]);
+    const existing = new Set(request.replies.flatMap((r) => r.actions.map((a) => a.aid)));
+    for (const action of reply.actions) {
+      if (existing.has(action.aid)) errors.push(`Action id ${action.aid} is already used on this request.`);
+      if (action.dependsOn && !known.has(action.dependsOn)) errors.push(`Action ${action.aid} depends on unknown action ${action.dependsOn}.`);
+      if (action.dependsOn && reply.actions.some((a) => a.aid === action.dependsOn)) warnings.push(`Action ${action.aid} depends on ${action.dependsOn} in the same reply; attach only the first action and add the next when its result returns.`);
+    }
+    for (const w of warnings) process.stderr.write(`warning: ${w}\n`);
+    if (errors.length) { for (const e of errors) process.stderr.write(`error: ${e}\n`); process.exit(2); }
+    const { askerConfirmedFix: _ignored, ...record } = reply as typeof reply & { askerConfirmedFix?: boolean };
+    await store.append('replies', record); await publish('ai-reply'); print({ written: record.uid, to: request.id }); return;
+  }
+  throw new Error('Usage: npm run cli -- inbox | evidence <id> | reply <file.json>');
+}
+main().catch((error) => { process.stderr.write(`${error instanceof Error ? error.message : error}\n`); process.exit(1); });

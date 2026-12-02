@@ -1,0 +1,145 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Activity, Bot, Check, ChevronLeft, CircleAlert, Clock3, CornerDownRight, Filter, Layers3, Map, MessageSquarePlus, Radio, RefreshCw, RotateCcw, Search, Send, ShieldCheck, Sparkles, X } from 'lucide-react';
+import { api } from './api';
+import type { Action, ActionRecord, Health, Pack, Reply, Request } from './types';
+
+const stateMeta: Record<string, { label: string; tone: string }> = {
+  'waiting-ai': { label: 'Waiting for AI', tone: 'violet' }, 'waiting-user': { label: 'Waiting for you', tone: 'amber' }, running: { label: 'Running', tone: 'blue' }, answered: { label: 'Answered', tone: 'green' }, closed: { label: 'Closed', tone: 'slate' },
+};
+const scopeOf = (r: Request) => r.scopeTag || r.snapshot.run?.scopeTag;
+type Flash = { requestUid: string; replyUid: string; nonce: number };
+
+export function App() {
+  const [requests, setRequests] = useState<Request[]>([]); const [packs, setPacks] = useState<Pack[]>([]); const [health, setHealth] = useState<Health>({ version: '', machine: '', user: '', relay: '', autoApprove: { enabled: false, tools: [] } });
+  const [selected, setSelected] = useState<string>(); const [creating, setCreating] = useState(false); const [query, setQuery] = useState(''); const [stateFilter, setStateFilter] = useState('all'); const [machineFilter, setMachineFilter] = useState('all');
+  const [loading, setLoading] = useState(true); const [toast, setToast] = useState(''); const [flash, setFlash] = useState<Flash>();
+  const notify = useCallback((m: string) => { setToast(m); setTimeout(() => setToast(''), 2600); }, []);
+  const refresh = useCallback(async () => { try { const [r, p, h] = await Promise.all([api.requests(), api.packs(), api.health()]); setRequests(r); setPacks(p); setHealth(h); setSelected((s) => s ?? r[0]?.uid); } finally { setLoading(false); } }, []);
+  useEffect(() => { void refresh(); const events = new EventSource('/api/events'); events.addEventListener('change', () => { void refresh(); notify('Activity updated'); }); return () => events.close(); }, [refresh, notify]);
+
+  const machines = useMemo(() => [...new Set(requests.map((r) => r.machine))].sort(), [requests]);
+  const matches = useCallback((r: Request, q = query, s = stateFilter, m = machineFilter) => (s === 'all' || r.state === s) && (m === 'all' || r.machine === m) && `${r.id} ${r.question} ${r.pack} ${scopeOf(r) || ''}`.toLowerCase().includes(q.toLowerCase()), [query, stateFilter, machineFilter]);
+  const filtered = useMemo(() => requests.filter((r) => matches(r)), [requests, matches]);
+  const current = requests.find((r) => r.uid === selected);
+  const counts = { ai: requests.filter((r) => r.state === 'waiting-ai').length, you: requests.filter((r) => r.state === 'waiting-user').length, running: requests.filter((r) => r.state === 'running').length };
+  const latestOverall = useMemo(() => requests.flatMap((r) => r.replies.map((reply) => ({ request: r, reply }))).sort((a, b) => b.reply.at.localeCompare(a.reply.at))[0], [requests]);
+
+  const openLatest = () => {
+    if (!latestOverall) return;
+    if (!matches(latestOverall.request)) { setQuery(''); setStateFilter('all'); setMachineFilter('all'); }
+    setSelected(latestOverall.request.uid); setFlash({ requestUid: latestOverall.request.uid, replyUid: latestOverall.reply.uid, nonce: Date.now() });
+  };
+
+  return <div className="shell">
+    <aside className="sidebar">
+      <div className="brand"><div className="brandmark"><Map size={20}/></div><div><strong>GIS AI</strong><span>ASSIST</span></div></div>
+      <button className="new-button" onClick={() => setCreating(true)}><MessageSquarePlus size={18}/> New request <kbd>N</kbd></button>
+      <nav><p>Workspace</p><button className="nav-active"><Layers3 size={18}/> Requests <b>{requests.length}</b></button><button><Activity size={18}/> Activity</button><button><ShieldCheck size={18}/> Tool catalogue</button></nav>
+      <div className="sidebar-status"><div><span className="pulse"/><strong>AI Host</strong><small>{health.relay === 'connected' ? 'Signal relay online' : 'Periodic sync fallback'}</small></div><Radio size={17}/></div>
+      <div className="identity"><div className="avatar">{health.machine.slice(0,2)}</div><div><strong>{health.machine}</strong><small>GIS machine · v{health.version}{health.autoApprove.enabled ? ' · auto-approve on' : ''}</small></div></div>
+    </aside>
+    <main>
+      <header><div><h1>Requests</h1><p>Every question, answer, and approved GIS action in one place.</p></div>
+        <div className="head-actions"><button className="latest-button" disabled={!latestOverall} onClick={openLatest} title={latestOverall ? `${latestOverall.request.id} · ${formatDate(latestOverall.reply.at)}` : 'No replies yet'}><CornerDownRight size={16}/> Latest reply</button><button className="icon-button" onClick={() => void refresh()} title="Refresh"><RefreshCw size={18}/></button></div></header>
+      <section className="stat-strip">
+        <Stat icon={<Bot/>} value={counts.ai} label="Waiting for AI" tone="violet"/><Stat icon={<Clock3/>} value={counts.you} label="Waiting for you" tone="amber"/><Stat icon={<Activity/>} value={counts.running} label="Running now" tone="blue"/><div className="relay-card"><span className="pulse"/><div><b>Delivery active</b><small>{health.relay === 'connected' ? 'Replies arrive by push' : 'Using 3-minute fallback sync'}</small></div></div>
+      </section>
+      <section className="workspace">
+        <div className={`list-panel ${current ? 'has-detail' : ''}`}>
+          <div className="toolbar"><div className="search"><Search size={17}/><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search requests…"/></div>
+            <select value={stateFilter} onChange={(e) => setStateFilter(e.target.value)}><option value="all">All states</option><option value="waiting-ai">Waiting for AI</option><option value="waiting-user">Waiting for you</option><option value="running">Running</option></select>
+            <select value={machineFilter} onChange={(e) => setMachineFilter(e.target.value)} title="Machine"><option value="all">All machines</option>{machines.map((m) => <option key={m} value={m}>{m}</option>)}</select></div>
+          {machineFilter !== 'all' && <div className="filter-banner"><Filter size={14}/><span><b>Filtered</b> to machine {machineFilter} · showing {filtered.length} of {requests.length} requests</span><button onClick={() => setMachineFilter('all')}>Show all machines</button></div>}
+          <div className="request-list">{loading ? <Empty text="Loading requests…"/> : filtered.length === 0 ? <Empty text="No requests match this view."/> : filtered.map((r) => <RequestRow key={r.uid} request={r} active={selected === r.uid} pack={packs.find((p) => p.id === r.pack)?.name || r.pack} onClick={() => setSelected(r.uid)}/>)}</div>
+        </div>
+        {current ? <RequestDetail key={current.uid} request={current} pack={packs.find((p) => p.id === current.pack)} flash={flash?.requestUid === current.uid ? flash : undefined} onClose={() => setSelected(undefined)} notify={notify}/> : <div className="detail-empty"><Sparkles/><h2>Select a request</h2><p>Review its context, AI conclusion, and proposed actions.</p></div>}
+      </section>
+    </main>
+    {creating && <NewRequest packs={packs} onClose={() => setCreating(false)} onCreated={() => { setCreating(false); void refresh(); }}/>} {toast && <div className="toast"><Check size={17}/>{toast}</div>}
+  </div>;
+}
+
+function Stat({ icon, value, label, tone }: { icon: React.ReactNode; value: number; label: string; tone: string }) { return <div className={`stat ${tone}`}><div className="stat-icon">{icon}</div><div><b>{value}</b><span>{label}</span></div></div>; }
+function Empty({ text }: { text: string }) { return <div className="empty"><Sparkles size={24}/><p>{text}</p></div>; }
+function ScopeTag({ value }: { value?: string }) { return value ? <span className="scope-tag" title="Scope unit">{value}</span> : null; }
+function RequestRow({ request, active, pack, onClick }: { request: Request; active: boolean; pack: string; onClick: () => void }) { const meta = stateMeta[request.state] || stateMeta.closed; return <button className={`request-row ${active ? 'active' : ''}`} onClick={onClick}><div className="row-top"><span className="row-id"><code>{request.id}</code><ScopeTag value={scopeOf(request)}/></span><span className={`badge ${meta.tone}`}><i/>{meta.label}</span></div><h3>{request.question}</h3><div className="row-meta"><span>{pack}</span><i/><span>{request.machine}</span><i/><span>{relative(request.createdAt)}</span>{request.replies.length > 0 && <><i/><span>{request.replies.length} repl{request.replies.length === 1 ? 'y' : 'ies'}</span></>}</div><div className="waiting"><Clock3 size={14}/>{request.waitingReason}</div></button>; }
+
+function RequestDetail({ request, pack, flash, onClose, notify }: { request: Request; pack?: Pack; flash?: Flash; onClose: () => void; notify: (s: string) => void }) {
+  const latest = request.replies.at(-1); const [flashing, setFlashing] = useState<string>();
+  const scrollToReply = useCallback((uid: string) => { requestAnimationFrame(() => { document.getElementById(`reply-${uid}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); setFlashing(uid); setTimeout(() => setFlashing(undefined), 1800); }); }, []);
+  useEffect(() => { if (flash) scrollToReply(flash.replyUid); }, [flash, scrollToReply]);
+  const open = request.state !== 'closed';
+  return <article className="detail">
+    <div className="detail-head"><button className="back" onClick={onClose}><ChevronLeft size={18}/></button><div><div className="eyebrow"><code>{request.id}</code><ScopeTag value={scopeOf(request)}/><span>·</span><span>{pack?.name}</span></div><h2>{request.question}</h2></div>
+      <div className="head-side"><span className={`badge ${stateMeta[request.state]?.tone}`}><i/>{stateMeta[request.state]?.label}</span>{open && latest && <button className="last-reply" onClick={() => scrollToReply(latest.uid)}><CornerDownRight size={13}/> Last reply</button>}</div></div>
+    <div className="detail-scroll"><section className="context-card"><div className="section-title"><Layers3 size={17}/><h3>Captured context</h3><span>{request.source.replace('-', ' ')}</span></div><div className="context-grid"><KeyValue label="Workspace" value={String(request.snapshot.workspace || 'Not supplied')}/><KeyValue label="Version" value={String(request.snapshot.version || 'Not supplied')}/><KeyValue label="Dataset" value={String(request.snapshot.dataset || 'General request')}/><KeyValue label="Requested by" value={`${request.createdBy} · ${request.machine}`}/></div></section>
+      <div className="timeline"><div className="timeline-item user"><div className="timeline-dot">{request.createdBy.slice(0,1)}</div><div className="message"><div className="message-meta"><b>{request.createdBy}</b><span>{formatDate(request.createdAt)}</span></div><p>{request.question}</p></div></div>
+        {request.replies.map((reply) => <div id={`reply-${reply.uid}`} className={`timeline-item ai ${flashing === reply.uid ? 'flash' : ''}`} key={reply.uid}><div className="timeline-dot"><Bot size={17}/></div><div className="message ai-message"><div className="message-meta"><b>AI Assist</b><span>{formatDate(reply.at)} · v{reply.version}{reply.format === 'legacy' ? ' · earlier format' : ''}</span></div><ReplyView reply={reply}/>{reply.actions.map((action) => <ActionCard key={action.aid} request={request} action={action} notify={notify}/>)}</div></div>)}
+        {!latest && <div className="thinking"><span className="thinking-orb"><Bot size={17}/></span><div><b>Waiting for AI host</b><p>The request is queued safely. It will be picked up by push or the fallback sync.</p></div><span className="dots"><i/><i/><i/></span></div>}</div></div>
+    <footer className="detail-footer"><span><ShieldCheck size={15}/> Append-only audit trail</span><span>Created {formatDate(request.createdAt)}</span></footer>
+  </article>;
+}
+
+function Section({ title, tone, children }: { title: string; tone?: string; children: React.ReactNode }) { return <section className={`reply-section ${tone || ''}`}><h4>{title}</h4>{children}</section>; }
+function ReplyView({ reply }: { reply: Reply }) {
+  const s = reply.sections;
+  return <div className="reply-body">
+    <Section title="Conclusion"><p>{s.conclusion}</p></Section>
+    {s.failedConnection && <Section title="Failed connection"><p>{s.failedConnection}</p></Section>}
+    {s.rootCause && <Section title="Root cause"><p>{s.rootCause.classification} <span className={`confidence ${s.rootCause.confidence}`}>{s.rootCause.confidence} confidence</span></p></Section>}
+    {s.evidence.length > 0 && <Section title="Evidence"><ul className="evidence">{s.evidence.map((e, i) => <li key={i}><span className={`etag ${e.tag.toLowerCase()}`}>[{e.tag}]</span><span>{e.text}</span></li>)}</ul></Section>}
+    {s.expectedResult && <Section title="Expected result"><p>{s.expectedResult}</p></Section>}
+    {s.recommendation && <Section title="Recommendation"><p>{s.recommendation}</p></Section>}
+    {s.alternative && <Section title="Alternative"><p>{s.alternative}</p></Section>}
+    {s.decisionRequired && <Section title="Decision required" tone="decision"><p>{s.decisionRequired}</p></Section>}
+    <div className="status-grid"><KeyValue label="Code updated" value={reply.codeUpdated}/><KeyValue label="Config updated" value={reply.configUpdated}/><KeyValue label="Next action" value={reply.nextAction}/><KeyValue label="Version" value={`v${reply.version}`}/></div>
+  </div>;
+}
+
+function ActionCard({ request, action, notify }: { request: Request; action: Action; notify: (s: string) => void }) {
+  const records = request.actionRecords; const record = records.filter((r) => r.actionAid === action.aid).at(-1);
+  const dep = action.dependsOn ? records.filter((r) => r.actionAid === action.dependsOn).at(-1) : undefined;
+  const waitingOn = action.dependsOn && dep?.state !== 'done' ? `Waits for ${action.dependsOn}${dep ? ` (${dep.state})` : ' (not started)'}` : '';
+  const retry = record?.state === 'failed' && record.transient; const canAct = !record || retry;
+  const lastTarget = [...records].reverse().find((r) => r.workspace && r.version && r.workspace !== '-');
+  const [form, setForm] = useState<{ workspace: string; version: string; confirmation: string }>();
+  const [busy, setBusy] = useState(false); const [error, setError] = useState('');
+  const startApprove = () => setForm({ workspace: record?.workspace || String(request.snapshot.workspace || lastTarget?.workspace || ''), version: record?.version || String(request.snapshot.version || lastTarget?.version || ''), confirmation: '' });
+  const approve = async () => { if (!form) return; setBusy(true); setError(''); try { await api.approve(request.uid, action.aid, { workspace: form.workspace, version: form.version }, form.confirmation); setForm(undefined); notify('Action completed and result sent to AI'); } catch (e) { setError(e instanceof Error ? e.message : 'Could not run action'); } finally { setBusy(false); } };
+  const reject = async () => { const reason = prompt('Why are you rejecting this action?') || ''; if (!reason) return; setBusy(true); try { await api.reject(request.uid, action.aid, reason); notify('Action rejected'); } catch (e) { setError(e instanceof Error ? e.message : 'Could not reject action'); } finally { setBusy(false); } };
+  const verdict = request.evidence.filter((v) => v.actionAid === action.aid).at(-1);
+  const needsTarget = action.type === 'run';
+  return <div className={`action-card ${action.mode}`}>
+    <div className="action-head"><div className="action-icon"><Activity size={18}/></div><div><small>{action.aid} · PROPOSED {action.mode.toUpperCase()} ACTION</small><b>{action.type === 'run' ? action.tool : `Update to ${action.version}`}</b></div>{record && <span className={`record-state ${record.state}`}>{retry ? 'transient error' : record.state}</span>}</div>
+    <p>{action.scope}</p>
+    <div className="action-meta"><span>Target <b>{action.targetMachine}</b></span><span>Requires <b>v{action.requiresVersion}</b></span>{action.dependsOn && <span>Depends on <b>{action.dependsOn}</b></span>}</div>
+    {record && <RecordDetail record={record} scopeTag={scopeOf(request)}/>}
+    {verdict && <div className={`verdict ${verdict.isEvidence ? 'ok' : 'bad'}`}><b>{verdict.isEvidence ? 'Usable as evidence' : 'Not evidence'}</b>{verdict.checks.map((c) => <span key={c.name} className={c.ok ? 'ok' : 'bad'} title={c.detail}>{c.ok ? '✓' : '✗'} {c.name}{c.ok ? '' : `: ${c.detail}`}</span>)}</div>}
+    {canAct && waitingOn && <p className="waits"><Clock3 size={13}/> {waitingOn}. It cannot start until that action is Done.</p>}
+    {canAct && !waitingOn && !form && <div className="action-buttons">{!retry && <button className="reject" disabled={busy} onClick={reject}><X size={16}/> Reject</button>}<button className="approve" disabled={busy} onClick={startApprove}>{retry ? <><RotateCcw size={16}/> Retry</> : <><Check size={16}/>{action.mode === 'write' ? 'Approve repair' : 'Approve & run'}</>}</button></div>}
+    {canAct && !waitingOn && form && <div className="approve-form">
+      {needsTarget && <div className="form-grid"><label>Workspace<input value={form.workspace} onChange={(e) => setForm({ ...form, workspace: e.target.value })} placeholder="Connection / geodatabase" required/></label><label>Version<input value={form.version} onChange={(e) => setForm({ ...form, version: e.target.value })} placeholder="Your editing version" required/></label></div>}
+      {needsTarget && form.version && request.snapshot.version && form.version !== request.snapshot.version && <p className="form-warn"><CircleAlert size={13}/> The requester is on {String(request.snapshot.version)}; a run on another version will not count as evidence.</p>}
+      {action.mode === 'write' && <label>Type REPAIR to approve a write<input value={form.confirmation} onChange={(e) => setForm({ ...form, confirmation: e.target.value })}/></label>}
+      <div className="action-buttons"><button className="reject" disabled={busy} onClick={() => setForm(undefined)}>Cancel</button><button className="approve" disabled={busy || (needsTarget && (!form.workspace.trim() || !form.version.trim())) || (action.mode === 'write' && form.confirmation !== 'REPAIR')} onClick={() => void approve()}><Check size={16}/>{busy ? 'Running…' : `Run on ${form.version || '…'}`}</button></div>
+    </div>}
+    {error && <p className="form-error"><CircleAlert size={15}/>{error}</p>}
+  </div>;
+}
+
+function RecordDetail({ record, scopeTag }: { record: ActionRecord; scopeTag?: string }) {
+  const name = record.runName || (record.runTag ? (scopeTag ? `${record.runTag} · ${scopeTag}` : record.runTag) : undefined);
+  return <div className="record-detail">
+    {name && <span>Run <b>{name}</b></span>}
+    {record.workspace && record.workspace !== '-' && <span>On <b>{record.workspace} @ {record.version}</b></span>}
+    {record.approval && <span>{record.approval === 'auto' ? 'Auto-approved' : 'Approved by hand'}</span>}
+    {record.loadedCounts && <span className="counts">Loaded {Object.entries(record.loadedCounts).map(([e, n]) => <b key={e} className={n === 0 ? 'zero' : ''}>{e} {n}</b>)}</span>}
+    {record.note && <p>{record.note}</p>}
+  </div>;
+}
+
+function KeyValue({ label, value }: { label: string; value: string }) { return <div className="key-value"><small>{label}</small><span>{value}</span></div>; }
+function NewRequest({ packs, onClose, onCreated }: { packs: Pack[]; onClose: () => void; onCreated: () => void }) { const [form, setForm] = useState({ question: '', pack: packs[0]?.id || 'data-qc', source: 'manual', dataset: '', workspace: '', version: '', scopeTag: '' }); const [busy, setBusy] = useState(false); const [error, setError] = useState(''); const submit = async (e: React.FormEvent) => { e.preventDefault(); setBusy(true); setError(''); try { await api.create({ question: form.question, pack: form.pack, source: form.source, scopeTag: form.scopeTag || undefined, snapshot: { dataset: form.dataset || undefined, workspace: form.workspace || undefined, version: form.version || undefined, objectIds: [], globalIds: [], attributes: [], geometry: {} } }); onCreated(); } catch (e) { setError(e instanceof Error ? e.message : 'Could not create request'); } finally { setBusy(false); } }; const set = (key: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => setForm({ ...form, [key]: e.target.value }); return <div className="modal-backdrop" onMouseDown={(e) => { if (e.currentTarget === e.target) onClose(); }}><form className="modal" onSubmit={submit}><div className="modal-head"><div><span className="kicker">NEW AI REQUEST</span><h2>What should AI investigate?</h2><p>Relevant GIS context is captured with the question.</p></div><button type="button" onClick={onClose}><X/></button></div><label>Question<textarea autoFocus rows={4} value={form.question} onChange={set('question')} placeholder="Describe the issue, unexpected result, or decision you need help with…" required minLength={3}/></label><div className="form-grid"><label>Domain pack<select value={form.pack} onChange={set('pack')}>{packs.map((p) => <option value={p.id} key={p.id}>{p.name}</option>)}</select></label><label>Source<select value={form.source} onChange={set('source')}><option value="manual">Blank request</option><option value="feature">Feature</option><option value="selection">Selection</option><option value="layer">Layer / dataset</option><option value="report-row">Report row</option><option value="run">Job / run</option><option value="map">Map view</option></select></label></div><div className="form-grid"><label>Dataset or layer <span>optional</span><input value={form.dataset} onChange={set('dataset')} placeholder="e.g. Utilities.WaterMains"/></label><label>Scope <span>one thread per scope</span><input value={form.scopeTag} onChange={set('scopeTag')} placeholder="e.g. SM + BIV" maxLength={80}/></label></div><div className="form-grid"><label>Workspace <span>optional</span><input value={form.workspace} onChange={set('workspace')} placeholder="Connection / geodatabase"/></label><label>Version <span>optional</span><input value={form.version} onChange={set('version')} placeholder="Your editing version"/></label></div>{error && <p className="form-error"><CircleAlert size={15}/>{error}</p>}<div className="privacy"><ShieldCheck size={18}/><p><b>Context is filtered before it leaves this machine.</b><span>Pack deny-lists and secret scanning are always enforced.</span></p></div><div className="modal-actions"><button type="button" className="cancel" onClick={onClose}>Cancel</button><button className="send" disabled={busy}><Send size={17}/>{busy ? 'Sending…' : 'Send to AI'}</button></div></form></div>; }
+
+const relative = (date: string) => { const mins = Math.floor((Date.now() - new Date(date).getTime()) / 60000); return mins < 1 ? 'just now' : mins < 60 ? `${mins}m ago` : mins < 1440 ? `${Math.floor(mins / 60)}h ago` : `${Math.floor(mins / 1440)}d ago`; };
+const formatDate = (date: string) => new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(new Date(date));

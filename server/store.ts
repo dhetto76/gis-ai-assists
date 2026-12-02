@@ -1,0 +1,59 @@
+import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { config } from './config.js';
+import { checkRunEvidence } from './evidence.js';
+import { ActionRecordSchema, ReplySchema, RequestSchema, RunRecordSchema, type ActionRecord, type Reply, type Request, type RunRecord } from './model.js';
+
+type Collection = 'requests' | 'replies' | 'actions' | 'rounds' | 'runs';
+
+export class FileStore {
+  constructor(public root = config.dataDir) {}
+  async init() { await Promise.all(['requests', 'replies', 'actions', 'rounds', 'runs', 'screenshots'].map((p) => mkdir(path.join(this.root, p), { recursive: true }))); }
+  private async listRaw(collection: Collection) {
+    await this.init(); const dir = path.join(this.root, collection);
+    const names = (await readdir(dir)).filter((n) => n.endsWith('.json')).sort();
+    return Promise.all(names.map(async (name) => JSON.parse(await readFile(path.join(dir, name), 'utf8'))));
+  }
+  async requests(): Promise<Request[]> { return (await this.listRaw('requests')).map((v) => RequestSchema.parse(v)); }
+  async replies(): Promise<Reply[]> { return (await this.listRaw('replies')).map((v) => ReplySchema.parse(v)); }
+  async actionRecords(): Promise<ActionRecord[]> { return (await this.listRaw('actions')).map((v) => ActionRecordSchema.parse(v)); }
+  async runs(): Promise<RunRecord[]> { return (await this.listRaw('runs')).map((v) => RunRecordSchema.parse(v)); }
+  async append(collection: Collection, record: Record<string, unknown>) {
+    await this.init(); const stamp = new Date().toISOString().replace(/[:.]/g, '-'); const uid = String(record.uid || randomUUID());
+    const target = path.join(this.root, collection, `${stamp}--${config.machine}--${uid}.json`);
+    await writeFile(target, JSON.stringify(record, null, 2), { encoding: 'utf8', flag: 'wx' }); return target;
+  }
+  async nextId(prefix: 'AI' | 'SS') {
+    const names = await readdir(path.join(this.root, prefix === 'AI' ? 'requests' : 'screenshots')).catch(() => []);
+    const max = names.map((n) => new RegExp(`${prefix}(\\d+)`).exec(n)?.[1]).filter(Boolean).reduce((m, n) => Math.max(m, Number(n)), 0);
+    const requests = prefix === 'AI' ? await this.requests().catch(() => []) : [];
+    const recordMax = requests.reduce((m, r) => Math.max(m, Number(r.id.slice(2))), 0);
+    return `${prefix}${String(Math.max(max, recordMax) + 1).padStart(4, '0')}`;
+  }
+  async view() {
+    const [requests, replies, records, runs] = await Promise.all([this.requests(), this.replies(), this.actionRecords(), this.runs()]);
+    return requests.map((request) => {
+      const requestReplies = replies.filter((r) => r.to === request.uid).sort((a, b) => a.at.localeCompare(b.at));
+      const actionRecords = records.filter((r) => r.requestUid === request.uid).sort((a, b) => a.at.localeCompare(b.at));
+      const evidence = actionRecords.filter((r) => r.state === 'done' && r.runTag).map((r) => checkRunEvidence(request, r, runs));
+      const latestState = deriveState(request, requestReplies, actionRecords);
+      return { ...request, ...latestState, replies: requestReplies, actionRecords, evidence };
+    }).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
+}
+export type RequestView = Awaited<ReturnType<FileStore['view']>>[number];
+
+export function deriveState(request: Request, replies: Reply[], records: ActionRecord[]) {
+  if (request.state === 'closed') return { state: 'closed', waitingReason: 'Closed by user' };
+  const lastRecord = records.at(-1); const lastReply = replies.at(-1);
+  if (lastRecord?.state === 'running' || lastRecord?.state === 'approved') return { state: 'running', waitingReason: 'Action running on GIS machine' };
+  if (lastRecord && ['done', 'failed', 'rejected', 'cancelled'].includes(lastRecord.state) && (!lastReply || lastReply.at < lastRecord.at)) {
+    const reason = lastRecord.state === 'rejected' ? 'Rejection to review' : lastRecord.state === 'cancelled' ? 'Dependent action cancelled' : lastRecord.transient ? 'Transient platform error — retry offered' : 'Run result to read';
+    return { state: lastRecord.transient ? 'waiting-user' : 'waiting-ai', waitingReason: reason };
+  }
+  if (lastReply) return { state: 'waiting-user', waitingReason: lastReply.actions.length ? 'Action approval' : 'Reply to review' };
+  return { state: 'waiting-ai', waitingReason: 'New request' };
+}
+
+export const store = new FileStore();

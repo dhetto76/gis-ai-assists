@@ -1,0 +1,72 @@
+import { describe, expect, it } from 'vitest';
+import { randomUUID } from 'node:crypto';
+import { assertScopeLoaded, dependencyGate, dependentsToCancel, EmptyScopeError, isTransientError, resolveAutoTarget, startBlocker, validateAction, validateTarget, versionAtLeast } from './actions.js';
+import type { Action, ActionRecord } from './model.js';
+
+const req = randomUUID();
+const rec = (aid: string, state: ActionRecord['state'], extra: Partial<ActionRecord> = {}): ActionRecord => ({ uid: randomUUID(), requestUid: req, actionAid: aid, state, note: '', by: 'Analyst', at: new Date(Date.now() + Math.random()).toISOString(), machine: 'GIS-01', toolVersion: '0.2.0', ...extra });
+const run = (aid: string, extra: Partial<Action> = {}): Action => ({ aid, type: 'run', tool: 'qc.recheck', parameters: { dataset: 'mains' }, scope: 'mains', targetMachine: 'GIS-01', requiresVersion: '0.1.0', mode: 'read', ...extra } as Action);
+
+describe('action safety', () => {
+  it('compares semantic versions', () => { expect(versionAtLeast('1.2.0', '1.1.9')).toBe(true); expect(versionAtLeast('1.0.0', '1.0.1')).toBe(false); });
+  it('rejects tools outside the catalogue', () => { expect(() => validateAction({ aid: 'A1', type: 'run', tool: 'shell.exec', parameters: {}, scope: 'test', targetMachine: 'GIS-01', requiresVersion: '0.1.0', mode: 'read' })).toThrow(/catalogue/); });
+  it('rejects production writes', () => { expect(() => validateAction({ aid: 'A2', type: 'run', tool: 'qc.repair', parameters: { dataset: 'mains', repairId: 'R1', version: 'SDE.DEFAULT' }, scope: 'SDE.DEFAULT', targetMachine: 'GIS-01', requiresVersion: '0.1.0', mode: 'write' })).toThrow(/blocked/); });
+});
+
+describe('explicit workspace', () => {
+  it('requires a workspace and version for every run', () => { expect(() => validateTarget(run('A1'), {})).toThrow(); expect(() => validateTarget(run('A1'), { workspace: 'QC.sde', version: '' })).toThrow(); });
+  it('blocks writes on a default version even if the proposal scope looked safe', () => {
+    const repair = run('A2', { tool: 'qc.repair', mode: 'write', parameters: { dataset: 'mains', repairId: 'R1' } } as Partial<Action>);
+    expect(() => validateTarget(repair, { workspace: 'QC.sde', version: 'sde.DEFAULT' })).toThrow(/blocked/);
+  });
+  it('refuses a chosen version that differs from the version the action names', () => {
+    const repair = run('A2', { tool: 'qc.repair', mode: 'write', parameters: { dataset: 'mains', repairId: 'R1', version: 'DIDIT.QC' } } as Partial<Action>);
+    expect(() => validateTarget(repair, { workspace: 'QC.sde', version: 'OTHER.QC' })).toThrow(/DIDIT.QC/);
+  });
+  it('auto approval uses this request\'s last manual version on this machine first', () => {
+    const records = [rec('A0', 'approved', { approval: 'manual', workspace: 'W', version: 'USER.LATEST', requestUid: randomUUID() }), rec('A1', 'approved', { approval: 'manual', workspace: 'W', version: 'REQ.V' })];
+    records[0].at = '2030-01-01T00:00:00.000Z';
+    expect(resolveAutoTarget(records, req, 'GIS-01', 'Analyst')).toMatchObject({ target: { version: 'REQ.V' }, source: 'request-history' });
+  });
+  it('falls back to the user\'s last manual approval, ignoring auto ones', () => {
+    const records = [rec('X', 'approved', { approval: 'manual', workspace: 'W', version: 'USER.V', requestUid: randomUUID() }), rec('Y', 'approved', { approval: 'auto', workspace: 'W', version: 'AUTO.V', requestUid: randomUUID() })];
+    expect(resolveAutoTarget(records, req, 'GIS-01', 'Analyst')).toMatchObject({ target: { version: 'USER.V' }, source: 'user-history' });
+  });
+  it('waits for a person when nothing was approved by hand', () => { expect(resolveAutoTarget([], req).target).toBeUndefined(); });
+  it('does not reuse another machine\'s approval of this request as request history', () => {
+    const records = [rec('A1', 'approved', { approval: 'manual', workspace: 'W', version: 'OTHER.V', machine: 'GIS-02', by: 'Someone' })];
+    expect(resolveAutoTarget(records, req, 'GIS-01', 'Analyst').target).toBeUndefined();
+  });
+});
+
+describe('action ordering', () => {
+  const recheck = run('A2', { dependsOn: 'A1' });
+  it('waits until the dependency is Done', () => {
+    expect(dependencyGate(recheck, []).status).toBe('wait');
+    expect(dependencyGate(recheck, [rec('A1', 'running')]).status).toBe('wait');
+    expect(startBlocker(recheck, [rec('A1', 'approved')])).toMatch(/Waits for A1/);
+    expect(dependencyGate(recheck, [rec('A1', 'done')]).status).toBe('ready');
+  });
+  it('cancels the dependent if the dependency fails or is rejected', () => {
+    expect(dependentsToCancel([recheck], [rec('A1', 'failed')])).toHaveLength(1);
+    expect(dependentsToCancel([recheck], [rec('A1', 'rejected')])).toHaveLength(1);
+    expect(dependentsToCancel([recheck], [rec('A1', 'failed', { transient: true })])).toHaveLength(0);
+  });
+  it('never starts an action twice, but allows retrying a transient failure', () => {
+    expect(startBlocker(run('A1'), [rec('A1', 'done')])).toMatch(/already done/);
+    expect(startBlocker(run('A1'), [rec('A1', 'failed')])).toMatch(/already failed/);
+    expect(startBlocker(run('A1'), [rec('A1', 'failed', { transient: true })])).toBeUndefined();
+  });
+  it('recognises known transient platform errors', () => {
+    expect(isTransientError('ERROR 999999: Product License has not been initialized.')).toBe(true);
+    expect(isTransientError('Field FACILITYID does not exist')).toBe(false);
+  });
+});
+
+describe('empty-scope guard', () => {
+  it('stops when a required entity loaded 0 features', () => {
+    const action = run('A1', { parameters: { dataset: 'mains', entities: ['SM', 'BIV'] } } as Partial<Action>);
+    expect(() => assertScopeLoaded(action, { SM: 120, BIV: 0 })).toThrow(EmptyScopeError);
+    expect(() => assertScopeLoaded(action, { SM: 120, BIV: 4 })).not.toThrow();
+  });
+});
