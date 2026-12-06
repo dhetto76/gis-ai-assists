@@ -1,0 +1,13 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(npm run cli -- inbox)",
+      "Bash(npm run cli -- evidence *)",
+      "Bash(npm run cli -- reply *)",
+      "PowerShell(npm run cli -- inbox)",
+      "PowerShell(npm run cli -- evidence *)",
+      "PowerShell(npm run cli -- reply *)",
+      "Edit(/logs/replies/**)"
+    ]
+  }
+}
