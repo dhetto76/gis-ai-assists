@@ -1,4 +1,4 @@
-import { mkdir, open, appendFile, writeFile, unlink } from 'node:fs/promises';
+import { mkdir, open, appendFile, readFile, writeFile, unlink } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { config } from './config.js';
@@ -8,7 +8,20 @@ import { syncData } from './git-sync.js';
 
 const logDir = path.resolve('logs'); const rawDir = path.join(logDir, 'raw'); const lockPath = path.resolve('server/.ai-host.lock');
 await mkdir(rawDir, { recursive: true });
-let lock; try { lock = await open(lockPath, 'wx'); await lock.write(`${process.pid}\n${new Date().toISOString()}`); } catch { console.error('AI Host is already running.'); process.exit(1); }
+/** A lock left behind by a host that was killed (e.g. Ctrl+C on Windows skips the cleanup) is taken over. */
+async function staleLock() {
+  const pid = Number((await readFile(lockPath, 'utf8').catch(() => '')).split('\n')[0]);
+  if (!pid) return true;
+  try { process.kill(pid, 0); return false; } catch (e) { return (e as NodeJS.ErrnoException).code === 'ESRCH'; }
+}
+let lock;
+try { lock = await open(lockPath, 'wx'); }
+catch {
+  if (!(await staleLock())) { console.error(`AI Host is already running (process ${(await readFile(lockPath, 'utf8')).split('\n')[0]}).`); process.exit(1); }
+  console.log('Removing a stale lock left by an AI Host that is no longer running.');
+  await unlink(lockPath).catch(() => {}); lock = await open(lockPath, 'wx');
+}
+await lock.write(`${process.pid}\n${new Date().toISOString()}`);
 const dayLog = () => path.join(logDir, `AI Host ${new Date().toISOString().slice(0, 10)}.log`);
 const log = async (text: string) => { const line = `${new Date().toLocaleTimeString()}  ${text}\n`; process.stdout.write(line); await appendFile(dayLog(), line); };
 let running = false, pending = false;
