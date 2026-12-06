@@ -22,7 +22,12 @@ npm run ai-host
 
 The host takes a single-instance lock, performs a catch-up inbox check, listens for content-free `ai-request` signals, runs a periodic fallback check, and writes readable daily logs plus raw round output.
 
-**It always pulls first.** Before every inbox read, the host fast-forwards the `data/` working copy to its upstream. If there are uncommitted local files, it stashes them, pulls, and restores them. A conflict, a diverged branch, a failed fetch, or a missing upstream is logged as a `WARNING:` line. The pull is never skipped silently.
+**`data/` syncs both ways through Git, with no manual commands.** `data/` must be its own repository with an upstream branch.
+
+- **The app (`npm start`)** commits and pushes every change about 1.5 s after it happens (a request, an approval, a run, a rejection). It also pulls every `GIS_AI_DATA_SYNC_MS` (60 s by default). When a pull brings new data, such as an AI reply, open pages refresh.
+- **The AI host** syncs before every inbox read, and again after each round to push the replies. It sends the `ai-reply` signal only after the push.
+
+Every record file has a unique name and is only ever added, so local commits are rebased onto the remote without conflicts. A failed fetch or push, a missing upstream, or a real conflict is logged as a `WARNING:` line and retried on the next sync; it is never skipped silently. Set `GIS_AI_GIT_SYNC=false` to turn syncing off. If a machine has no Git identity configured, commits are made as `GIS AI Assist (<machine id>)`.
 
 The AI round runs the `/gis-ai-inbox` command ([.claude/commands/gis-ai-inbox.md](.claude/commands/gis-ai-inbox.md)) and uses the CLI:
 

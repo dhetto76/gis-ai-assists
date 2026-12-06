@@ -4,7 +4,7 @@ import path from 'node:path';
 import { config } from './config.js';
 import { store } from './store.js';
 import { subscribe, publish } from './relay.js';
-import { pullLatest } from './git-sync.js';
+import { syncData } from './git-sync.js';
 
 const logDir = path.resolve('logs'); const rawDir = path.join(logDir, 'raw'); const lockPath = path.resolve('server/.ai-host.lock');
 await mkdir(rawDir, { recursive: true });
@@ -13,9 +13,10 @@ const dayLog = () => path.join(logDir, `AI Host ${new Date().toISOString().slice
 const log = async (text: string) => { const line = `${new Date().toLocaleTimeString()}  ${text}\n`; process.stdout.write(line); await appendFile(dayLog(), line); };
 let running = false, pending = false;
 
-/** Always bring the shared data to the latest remote state before reading the inbox. Never skips silently. */
-async function sync() {
-  const result = await pullLatest(config.dataDir);
+/** Two-way sync of the shared data: pull before reading the inbox, push replies after a round. Never skips silently. */
+async function sync(message: string) {
+  if (!config.gitSync.enabled) { await log('Sync: Git sync is off (GIS_AI_GIT_SYNC=false); using local data only.'); return; }
+  const result = await syncData(config.dataDir, { message, machine: config.machine });
   for (const note of result.notes) await log(`Sync: ${note}`);
   for (const warning of result.warnings) await log(warning);
 }
@@ -24,7 +25,7 @@ async function waitingCount() { return (await store.view()).filter((r) => r.stat
 async function round(trigger: string) {
   if (running) { pending = true; return; } running = true;
   try {
-    await sync();
+    await sync(`AI host sync (${config.machine})`);
     const count = await waitingCount(); await log(`${trigger}: inbox contains ${count} request${count === 1 ? '' : 's'} waiting for AI.`); if (!count) return;
     const stamp = new Date().toISOString().replace(/[:.]/g, '-'); const rawPath = path.join(rawDir, `${stamp}.jsonl`); const started = Date.now();
     await log('Starting unattended AI round. The AI may not run GIS tools or ask blocking questions.');
@@ -32,6 +33,7 @@ async function round(trigger: string) {
     child.stdout.on('data', (chunk) => { raw += chunk; void writeFile(rawPath, raw); }); child.stderr.on('data', (chunk) => { raw += chunk; void writeFile(rawPath, raw); });
     const result = await new Promise<{ code: number | null; timedOut: boolean }>((resolve) => { let timedOut = false; const timer = setTimeout(() => { timedOut = true; child.kill(); }, config.host.timeout); child.on('close', (code) => { clearTimeout(timer); resolve({ code, timedOut }); }); child.on('error', (error) => { clearTimeout(timer); void log(`Could not start AI command: ${error.message}`); resolve({ code: -1, timedOut: false }); }); });
     await log(result.timedOut ? `Round stopped at the ${Math.round(config.host.timeout / 60000)} minute limit.` : `Round finished in ${Math.round((Date.now() - started) / 1000)}s with exit code ${result.code}.`);
+    await sync(`AI replies (${config.machine})`); // push the replies before signalling, so the signal never arrives first
     if (result.code === 0) { await publish('ai-reply'); await log('Reply signal sent.'); }
   } catch (error) { await log(`Round failed: ${error instanceof Error ? error.message : error}`); }
   finally { running = false; if (pending) { pending = false; setTimeout(() => void round('Queued signal'), 500); } }

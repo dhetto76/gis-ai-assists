@@ -11,14 +11,33 @@ import { actionRecord } from './actions.js';
 import { adapter } from './adapter.js';
 import { autoApproveSweep, cancelDependents, executeAction } from './runner.js';
 import { publishRuns } from './runs.js';
+import { syncData } from './git-sync.js';
 import { RequestSchema, type Action } from './model.js';
 
 const app = express(); const clients = new Set<express.Response>();
 app.use(cors()); app.use(express.json({ limit: '2mb' }));
-const emit = (event = 'change') => { for (const client of clients) client.write(`event: ${event}\ndata: ${JSON.stringify({ at: new Date().toISOString() })}\n\n`); };
+const broadcast = (event = 'change') => { for (const client of clients) client.write(`event: ${event}\ndata: ${JSON.stringify({ at: new Date().toISOString() })}\n\n`); };
+
+/**
+ * Two-way Git sync of the data folder. Every local change is committed and pushed shortly after it happens,
+ * and the app pulls on a timer; when a pull brings new data (e.g. an AI reply), open pages refresh.
+ */
+let syncTimer: NodeJS.Timeout | undefined;
+let lastSync: { at?: string; ok?: boolean; warnings: string[] } = { warnings: [] };
+const scheduleSync = (delay = 1500) => { if (!config.gitSync.enabled) return; clearTimeout(syncTimer); syncTimer = setTimeout(() => void runSync(), delay); };
+async function runSync() {
+  const result = await syncData(config.dataDir, { message: `GIS AI Assist (${config.machine})`, machine: config.machine });
+  lastSync = { at: new Date().toISOString(), ok: result.ok, warnings: result.warnings };
+  for (const note of result.notes) console.log(`Sync: ${note}`);
+  for (const warning of result.warnings) console.warn(warning);
+  if (result.pushed) await publish('ai-request'); // signal only once the data is on the remote
+  if (result.pulled) broadcast();
+}
+/** A local change: refresh open pages and share it. */
+const emit = (event = 'change') => { broadcast(event); scheduleSync(); };
 const asyncRoute = (fn: express.RequestHandler): express.RequestHandler => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
-app.get('/api/health', (_req, res) => res.json({ ok: true, version: config.version, machine: config.machine, user: config.user, relay: config.relay.enabled ? 'connected' : 'fallback', host: 'unknown', autoApprove: config.autoApprove }));
+app.get('/api/health', (_req, res) => res.json({ ok: true, version: config.version, machine: config.machine, user: config.user, relay: config.relay.enabled ? 'connected' : 'fallback', host: 'unknown', autoApprove: config.autoApprove, sync: { enabled: config.gitSync.enabled, ...lastSync } }));
 app.get('/api/packs', (_req, res) => res.json(packs.map((p) => ({ ...p, tools: p.tools.map(({ parameters: _parameters, requiredEntities: _required, ...tool }) => tool) }))));
 app.get('/api/requests', asyncRoute(async (_req, res) => res.json(await store.view())));
 app.get('/api/events', (req, res) => { res.set({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' }); res.flushHeaders(); res.write(`event: ready\ndata: {}\n\n`); clients.add(res); req.on('close', () => clients.delete(res)); });
@@ -84,4 +103,5 @@ const sweep = async () => {
   await autoApproveSweep(emit).catch((e) => console.error('Auto-approve sweep failed', e));
 };
 setInterval(() => void sweep(), Math.min(config.syncInterval, 60_000)); void sweep();
+if (config.gitSync.enabled) { setInterval(() => scheduleSync(0), config.gitSync.interval); scheduleSync(0); }
 app.listen(config.port, () => console.log(`GIS AI Assist ${config.version} listening on http://localhost:${config.port}${config.autoApprove.enabled ? ` (auto-approve: ${config.autoApprove.tools.join(', ')})` : ''}`));

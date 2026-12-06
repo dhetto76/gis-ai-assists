@@ -3,64 +3,81 @@ import { realpath } from 'node:fs/promises';
 import { promisify } from 'node:util';
 
 const exec = promisify(execFile);
-export type SyncResult = { ok: boolean; head?: string; warnings: string[]; notes: string[] };
+export type SyncResult = { ok: boolean; head?: string; pulled: boolean; pushed: number; warnings: string[]; notes: string[] };
 
 async function git(dir: string, args: string[]) {
-  const { stdout } = await exec('git', ['-C', dir, ...args], { windowsHide: true, maxBuffer: 10 * 1024 * 1024 });
+  const { stdout } = await exec('git', ['-C', dir, ...args], { windowsHide: true, maxBuffer: 10 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
   return stdout.trim();
 }
 const msg = (e: unknown) => (e as { stderr?: string }).stderr?.trim() || (e instanceof Error ? e.message : String(e));
 
-/**
- * Fast-forwards the shared data folder to the latest remote state before the inbox is read.
- * Uncommitted local files never cause a silent skip: they are stashed, the pull runs, and they are
- * restored. Any conflict or failure is returned as a warning for the caller to log.
- */
-export async function pullLatest(dir: string): Promise<SyncResult> {
-  const warnings: string[] = [], notes: string[] = [];
+/** One sync at a time in this process: concurrent git commands on one working copy collide on index.lock. */
+let chain: Promise<unknown> = Promise.resolve();
+function serial<T>(fn: () => Promise<T>): Promise<T> { const next = chain.then(fn, fn); chain = next.catch(() => undefined); return next; }
+
+/** The data folder must be its own repository, never a subfolder of another (e.g. the app's own repo). */
+async function ownRepoWarning(dir: string): Promise<string | undefined> {
   let top: string;
   try { top = await git(dir, ['rev-parse', '--show-toplevel']); }
-  catch { return { ok: false, warnings: [`WARNING: ${dir} is not a Git working copy; reading the local inbox only, which may be stale.`], notes }; }
-  // The data folder must be its own repository, never a subfolder of another (e.g. the app's own repo).
+  catch { return `WARNING: ${dir} is not a Git working copy; not syncing. Local data only, which may be stale.`; }
   const norm = async (p: string) => (await realpath(p)).replace(/\\/g, '/').replace(/\/$/, '').toLowerCase();
-  if (await norm(top) !== await norm(dir)) return { ok: false, warnings: [`WARNING: ${dir} is not its own Git repository (it is inside ${top}); not pulling. Reading the local inbox only, which may be stale.`], notes };
+  if (await norm(top) !== await norm(dir)) return `WARNING: ${dir} is not its own Git repository (it is inside ${top}); not syncing. Local data only, which may be stale.`;
+}
 
-  try { await git(dir, ['fetch', '--prune']); }
-  catch (e) { warnings.push(`WARNING: git fetch failed (${msg(e)}). The inbox may be stale.`); }
+async function hasIdentity(dir: string) { try { return Boolean(await git(dir, ['config', 'user.email'])); } catch { return false; } }
 
-  let upstream: string;
-  try { upstream = await git(dir, ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}']); }
-  catch { warnings.push('WARNING: the data branch has no upstream; cannot pull. The inbox may be stale.'); return { ok: false, warnings, notes }; }
+/**
+ * Two-way sync of the shared data folder: commits every local change, rebases onto the remote, and pushes.
+ * The store is append-only with unique file names, so a rebase does not conflict in normal use. Anything
+ * that does go wrong (no upstream, offline, a real conflict, a rejected push) is returned as a WARNING for
+ * the caller to log; nothing is skipped silently, and the next sync retries.
+ */
+export function syncData(dir: string, opts: { message: string; machine: string }): Promise<SyncResult> {
+  return serial(async () => {
+    const warnings: string[] = [], notes: string[] = []; let pulled = false, pushed = 0;
+    const notRepo = await ownRepoWarning(dir); if (notRepo) return { ok: false, pulled, pushed, warnings: [notRepo], notes };
 
-  const dirty = (await git(dir, ['status', '--porcelain', '--untracked-files=all'])).split('\n').filter(Boolean);
-  let stashed = false;
-  if (dirty.length) {
+    // 1. Commit local changes. Use a machine identity if this machine has no Git identity configured.
     try {
-      const before = await git(dir, ['stash', 'list']);
-      await git(dir, ['stash', 'push', '--include-untracked', '-m', `ai-host autostash ${new Date().toISOString()}`]);
-      stashed = (await git(dir, ['stash', 'list'])) !== before;
-      notes.push(`Working copy had ${dirty.length} uncommitted file${dirty.length === 1 ? '' : 's'}; stashed them to pull.`);
-    } catch (e) { warnings.push(`WARNING: could not stash ${dirty.length} uncommitted file(s) (${msg(e)}); trying the pull anyway.`); }
-  }
+      await git(dir, ['add', '-A']);
+      const staged = (await git(dir, ['diff', '--cached', '--name-only'])).split('\n').filter(Boolean);
+      if (staged.length) {
+        const id = await hasIdentity(dir) ? [] : ['-c', `user.name=GIS AI Assist (${opts.machine})`, '-c', `user.email=${opts.machine.toLowerCase()}@gis-ai-assist.invalid`];
+        await git(dir, [...id, 'commit', '-q', '-m', opts.message]);
+        notes.push(`Committed ${staged.length} file${staged.length === 1 ? '' : 's'}.`);
+      }
+    } catch (e) { warnings.push(`WARNING: could not commit local data changes (${msg(e)}). They will be retried on the next sync.`); }
 
-  let ok = true;
-  try {
-    const before = await git(dir, ['rev-parse', 'HEAD']);
-    await git(dir, ['merge', '--ff-only', upstream]);
-    const after = await git(dir, ['rev-parse', 'HEAD']);
-    notes.push(before === after ? `Already at ${upstream} (${after.slice(0, 8)}).` : `Fast-forwarded ${before.slice(0, 8)}..${after.slice(0, 8)} from ${upstream}.`);
-  } catch (e) {
-    ok = false;
-    warnings.push(`WARNING: cannot fast-forward to ${upstream}: local commits have diverged from the remote (${msg(e)}). Resolve by hand; the inbox may be stale.`);
-  }
+    let upstream: string;
+    try { upstream = await git(dir, ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}']); }
+    catch { warnings.push('WARNING: the data branch has no upstream; cannot pull or push. Run "git -C data branch -u origin/main".'); return { ok: false, pulled, pushed, warnings, notes }; }
 
-  if (stashed) {
-    try { await git(dir, ['stash', 'apply']); await git(dir, ['stash', 'drop']); notes.push('Restored the uncommitted files.'); }
-    catch (e) {
-      await git(dir, ['reset', '--hard', 'HEAD']).catch(() => undefined);
-      warnings.push(`WARNING: uncommitted local files conflict with the remote (${msg(e)}). The working copy now matches the remote; your local changes are kept in "git stash list" (stash@{0}).`);
+    // 2. Pull, then push. A rejected push means someone pushed in between: pull and try once more.
+    let ok = true;
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      try { await git(dir, ['fetch', '--prune']); }
+      catch (e) { warnings.push(`WARNING: git fetch failed (${msg(e)}). Data may be stale; will retry.`); ok = false; break; }
+
+      const before = await git(dir, ['rev-parse', 'HEAD']);
+      const behind = Number(await git(dir, ['rev-list', '--count', `HEAD..${upstream}`]));
+      if (behind) {
+        try { await git(dir, ['rebase', '--autostash', upstream]); }
+        catch (e) {
+          await git(dir, ['rebase', '--abort']).catch(() => undefined);
+          warnings.push(`WARNING: cannot rebase local data onto ${upstream} (${msg(e)}). Resolve by hand; data may be stale.`); ok = false; break;
+        }
+        const after = await git(dir, ['rev-parse', 'HEAD']); pulled = true;
+        notes.push(`Pulled ${behind} commit${behind === 1 ? '' : 's'} from ${upstream} (${before.slice(0, 8)}..${after.slice(0, 8)}).`);
+      }
+
+      const ahead = Number(await git(dir, ['rev-list', '--count', `${upstream}..HEAD`]));
+      if (!ahead) break;
+      try { await git(dir, ['push', '-q']); pushed += ahead; notes.push(`Pushed ${ahead} commit${ahead === 1 ? '' : 's'}.`); break; }
+      catch (e) {
+        if (attempt === 2) { warnings.push(`WARNING: git push failed (${msg(e)}). Local data is committed and will be pushed on the next sync.`); ok = false; }
+      }
     }
-  }
-  const head = await git(dir, ['rev-parse', 'HEAD']).catch(() => undefined);
-  return { ok, head, warnings, notes };
+    const head = await git(dir, ['rev-parse', 'HEAD']).catch(() => undefined);
+    return { ok, head, pulled, pushed, warnings, notes };
+  });
 }

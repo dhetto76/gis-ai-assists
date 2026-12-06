@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { checkRunEvidence } from './evidence.js';
-import { pullLatest } from './git-sync.js';
+import { syncData } from './git-sync.js';
 import { ReplySchema } from './model.js';
 import { lintNewReply, parseReplyText } from './reply-format.js';
 import { publishRuns } from './runs.js';
@@ -84,27 +84,73 @@ describe('trace logs', () => {
   });
 });
 
-describe('AI Host pull', () => {
+describe('data Git sync', () => {
   const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
-  it('fast-forwards a dirty working copy and keeps the local changes', async () => {
-    const root = await temp(); const remote = path.join(root, 'remote.git'); const host = path.join(root, 'host'); const other = path.join(root, 'other');
+  const opts = { message: 'sync', machine: 'GIS-02' };
+  /** A bare remote plus two clones (the AI host and a GIS machine), seeded with one commit. */
+  async function setup(identity = true) {
+    const root = await temp(); const remote = path.join(root, 'remote.git'); const host = path.join(root, 'host'); const gis = path.join(root, 'gis');
     execFileSync('git', ['init', '--bare', '-b', 'main', remote]);
-    for (const dir of [host, other]) { execFileSync('git', ['clone', remote, dir], { stdio: 'ignore' }); git(dir, 'config', 'user.email', 't@example.com'); git(dir, 'config', 'user.name', 't'); }
-    await writeFile(path.join(other, 'seed.txt'), 'seed'); git(other, 'add', '.'); git(other, 'commit', '-m', 'seed'); git(other, 'push', '-u', 'origin', 'main');
-    git(host, 'pull'); git(host, 'branch', '--set-upstream-to=origin/main');
-    await mkdir(path.join(other, 'requests'), { recursive: true }); await writeFile(path.join(other, 'requests', 'new.json'), '{"id":"AI0002"}'); git(other, 'add', '.'); git(other, 'commit', '-m', 'new request'); git(other, 'push');
-    await writeFile(path.join(host, 'local-note.txt'), 'uncommitted'); await writeFile(path.join(host, 'seed.txt'), 'locally edited');
-    const result = await pullLatest(host);
-    expect(result.ok).toBe(true); expect(result.warnings).toEqual([]);
-    expect(await readFile(path.join(host, 'requests', 'new.json'), 'utf8')).toContain('AI0002');
-    expect(await readFile(path.join(host, 'local-note.txt'), 'utf8')).toBe('uncommitted');
-    expect(await readFile(path.join(host, 'seed.txt'), 'utf8')).toBe('locally edited');
+    for (const dir of [host, gis]) { execFileSync('git', ['clone', remote, dir], { stdio: 'ignore' }); if (identity || dir === host) { git(dir, 'config', 'user.email', 't@example.com'); git(dir, 'config', 'user.name', 't'); } }
+    await writeFile(path.join(host, 'seed.txt'), 'seed'); git(host, 'add', '.'); git(host, 'commit', '-m', 'seed'); git(host, 'push', '-u', 'origin', 'main');
+    git(gis, 'pull', 'origin', 'main'); git(gis, 'branch', '--set-upstream-to=origin/main');
+    return { remote, host, gis };
+  }
+  const writeRecord = async (dir: string, collection: string, name: string, body: string) => { await mkdir(path.join(dir, collection), { recursive: true }); await writeFile(path.join(dir, collection, name), body); };
+
+  it('commits and pushes local changes, and the other side pulls them', async () => {
+    const { host, gis } = await setup();
+    await writeRecord(gis, 'requests', 'r1.json', '{"id":"AI0002"}');
+    const pushed = await syncData(gis, opts);
+    expect(pushed.warnings).toEqual([]); expect(pushed.ok).toBe(true); expect(pushed.pushed).toBe(1);
+    expect(git(gis, 'status', '--porcelain')).toBe('');
+    const pulled = await syncData(host, opts);
+    expect(pulled.ok).toBe(true); expect(pulled.pulled).toBe(true); expect(pulled.pushed).toBe(0);
+    expect(await readFile(path.join(host, 'requests', 'r1.json'), 'utf8')).toContain('AI0002');
   }, 30_000);
-  it('refuses to pull when the data folder is only a subfolder of another repository', async () => {
-    const root = await temp(); execFileSync('git', ['init', '-q', root]); const data = path.join(root, 'data'); await mkdir(data);
-    const result = await pullLatest(data); expect(result.ok).toBe(false); expect(result.warnings[0]).toMatch(/not its own Git repository/);
+
+  it('rebases when both sides wrote at the same time, and both end up with everything', async () => {
+    const { host, gis } = await setup();
+    await writeRecord(gis, 'requests', 'r1.json', '{}'); await writeRecord(host, 'replies', 'p1.json', '{}');
+    await syncData(host, opts);
+    const result = await syncData(gis, opts);
+    expect(result.warnings).toEqual([]); expect(result.pulled).toBe(true); expect(result.pushed).toBe(1);
+    await syncData(host, opts);
+    for (const dir of [host, gis]) for (const f of ['requests/r1.json', 'replies/p1.json']) expect(await readFile(path.join(dir, f), 'utf8')).toBe('{}');
+    expect(git(host, 'rev-parse', 'HEAD')).toBe(git(gis, 'rev-parse', 'HEAD'));
+  }, 30_000);
+
+  it('commits with a machine identity when the machine has no Git identity configured', async () => {
+    const { gis } = await setup(false);
+    const saved = { GIT_CONFIG_GLOBAL: process.env.GIT_CONFIG_GLOBAL, GIT_CONFIG_NOSYSTEM: process.env.GIT_CONFIG_NOSYSTEM };
+    process.env.GIT_CONFIG_GLOBAL = path.join(gis, 'no-such-config'); process.env.GIT_CONFIG_NOSYSTEM = '1';
+    try {
+      await writeRecord(gis, 'requests', 'r1.json', '{}');
+      const result = await syncData(gis, opts);
+      expect(result.warnings).toEqual([]); expect(git(gis, 'log', '-1', '--format=%an')).toBe('GIS AI Assist (GIS-02)');
+    } finally {
+      for (const [key, value] of Object.entries(saved)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
+    }
+  }, 30_000);
+
+  it('does nothing and reports no change when there is nothing to sync', async () => {
+    const { gis } = await setup();
+    const result = await syncData(gis, opts); expect(result).toMatchObject({ ok: true, pulled: false, pushed: 0, warnings: [] });
+  }, 30_000);
+
+  it('warns, and keeps the local commit, when the branch has no upstream', async () => {
+    const root = await temp(); execFileSync('git', ['init', '-q', '-b', 'main', root]); git(root, 'config', 'user.email', 't@example.com'); git(root, 'config', 'user.name', 't');
+    await writeRecord(root, 'requests', 'r1.json', '{}');
+    const result = await syncData(root, opts);
+    expect(result.ok).toBe(false); expect(result.warnings[0]).toMatch(/no upstream/); expect(git(root, 'status', '--porcelain')).toBe('');
   });
+
+  it('refuses to sync when the data folder is only a subfolder of another repository', async () => {
+    const root = await temp(); execFileSync('git', ['init', '-q', root]); const data = path.join(root, 'data'); await mkdir(data);
+    const result = await syncData(data, opts); expect(result.ok).toBe(false); expect(result.warnings[0]).toMatch(/not its own Git repository/);
+  });
+
   it('warns instead of skipping silently when the folder is not a Git working copy', async () => {
-    const result = await pullLatest(await temp()); expect(result.ok).toBe(false); expect(result.warnings[0]).toMatch(/WARNING/);
+    const result = await syncData(await temp(), opts); expect(result.ok).toBe(false); expect(result.warnings[0]).toMatch(/WARNING/);
   });
 });

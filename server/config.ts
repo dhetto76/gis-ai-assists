@@ -14,6 +14,8 @@ export const config = {
   runsDir: path.resolve(process.env.GIS_AI_RUNS_DIR || './runs'),
   relay: { enabled: asBool(process.env.GIS_AI_RELAY_ENABLED), server: process.env.GIS_AI_RELAY_SERVER || 'https://ntfy.sh', topic: process.env.GIS_AI_RELAY_TOPIC || '' },
   syncInterval: asInt(process.env.GIS_AI_SYNC_INTERVAL_MS, 180_000),
+  /** Two-way Git sync of the data folder: every change is committed and pushed; the app also pulls on this interval. */
+  gitSync: { enabled: asBool(process.env.GIS_AI_GIT_SYNC, true), interval: asInt(process.env.GIS_AI_DATA_SYNC_MS, 60_000) },
   /** Read-only catalogue tools may run without a click. Writes always need a person. */
   autoApprove: { enabled: asBool(process.env.GIS_AI_AUTO_APPROVE), tools: asList(process.env.GIS_AI_AUTO_APPROVE_TOOLS || 'qc.inspect,qc.recheck,gp.describe,migration.validate,migration.reconcile') },
   host: { command: process.env.GIS_AI_HOST_COMMAND || 'claude', args: (process.env.GIS_AI_HOST_ARGS || '-p,/gis-ai-inbox').split(','), timeout: asInt(process.env.GIS_AI_ROUND_TIMEOUT_MS, 3_600_000) },

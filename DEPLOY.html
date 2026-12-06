@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GIS AI Assist: Deployment Guide</title>
+<style>
+  :root { --fg:#1f2328; --muted:#59636e; --bg:#ffffff; --panel:#f6f8fa; --border:#d1d9e0; --accent:#0969da; --warn-bg:#fff8c5; --warn-border:#d4a72c; --ok-bg:#dafbe1; --ok-border:#1a7f37; }
+  @media (prefers-color-scheme: dark) {
+    :root { --fg:#e6edf3; --muted:#9198a1; --bg:#0d1117; --panel:#161b22; --border:#30363d; --accent:#4493f8; --warn-bg:#2b2111; --warn-border:#9e6a03; --ok-bg:#12261e; --ok-border:#2ea043; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; font:16px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif; color:var(--fg); background:var(--bg); }
+  main { max-width:880px; margin:0 auto; padding:40px 24px 80px; }
+  h1 { font-size:2rem; margin:0 0 4px; }
+  h2 { font-size:1.4rem; margin:48px 0 12px; padding-bottom:6px; border-bottom:1px solid var(--border); }
+  h3 { font-size:1.05rem; margin:28px 0 8px; }
+  .sub { color:var(--muted); margin:0 0 24px; }
+  pre { background:var(--panel); border:1px solid var(--border); border-radius:8px; padding:14px 16px; overflow-x:auto; font-size:.9rem; line-height:1.5; }
+  code { font-family:ui-monospace,"Cascadia Code",Consolas,monospace; }
+  :not(pre) > code { background:var(--panel); border:1px solid var(--border); border-radius:4px; padding:1px 5px; font-size:.88em; }
+  .c { color:var(--muted); }
+  table { width:100%; border-collapse:collapse; margin:12px 0; font-size:.95rem; }
+  th, td { text-align:left; padding:8px 10px; border:1px solid var(--border); vertical-align:top; }
+  th { background:var(--panel); }
+  .note { background:var(--warn-bg); border-left:4px solid var(--warn-border); border-radius:6px; padding:12px 16px; margin:16px 0; }
+  .ok { background:var(--ok-bg); border-left:4px solid var(--ok-border); border-radius:6px; padding:12px 16px; margin:16px 0; }
+  .diagram { background:var(--panel); border:1px solid var(--border); border-radius:8px; padding:16px; font-family:ui-monospace,Consolas,monospace; font-size:.85rem; white-space:pre; overflow-x:auto; line-height:1.45; }
+  ol, ul { padding-left:22px; } li { margin:6px 0; }
+  a { color:var(--accent); }
+</style>
+</head>
+<body>
+<main>
+<h1>GIS AI Assist: Deployment Guide</h1>
+<p class="sub">Two machines, two roles. Only the AI host has Claude. The remote GIS machine never runs Claude.</p>
+
+<h2>Roles</h2>
+<table>
+  <tr><th></th><th>AI host (this machine)</th><th>Remote GIS machine</th></tr>
+  <tr><td>Has Claude</td><td>Yes: the Claude Code CLI, signed in</td><td><strong>No. Nothing Claude-related is installed.</strong></td></tr>
+  <tr><td>Runs</td><td><code>npm run ai-host</code> (reads the inbox, writes replies)</td><td><code>npm start</code> (UI: make requests, approve actions, run GIS)</td></tr>
+  <tr><td>Never runs</td><td>(the UI is optional here)</td><td><code>npm run ai-host</code>: it would try to start <code>claude</code> and fail</td></tr>
+  <tr><td>Needs access to</td><td>The <code>data/</code> Git remote, ntfy, Claude</td><td>The <code>data/</code> Git remote; ntfy (optional)</td></tr>
+</table>
+
+<h2>How a request travels</h2>
+<div class="diagram">REMOTE GIS MACHINE                       GitHub: gis-data            AI HOST (this machine)
+──────────────────                       ────────────────            ──────────────────────
+1. user makes request in UI
+   → written to data/requests
+2. app commits + pushes data/ ────────▶  request on main
+   (+ ntfy "ai-request" signal) ─────────────────────────────────▶  3. ai-host wakes (signal or
+                                                                        periodic check), pulls data/
+                                                                     4. claude -p /gis-ai-inbox
+                                                                        → reply written to data/replies
+                                         reply on main  ◀──────────  5. ai-host commits + pushes data/
+6. app pulls data/ (every 60 s) ◀─────
+   → page refreshes with the reply; approve/run actions, then back to step 2</div>
+
+<div class="ok"><strong>Every step is automatic.</strong> Nobody runs Git commands in the daily loop. The app commits and pushes each change within a couple of seconds, and pulls every 60 s (<code>GIS_AI_DATA_SYNC_MS</code>). The AI host syncs before and after every round. Sync problems are printed as <code>WARNING:</code> lines (in the <code>npm start</code> window, or the AI host log) and retried on the next sync.</div>
+
+<h2>1. AI host (this machine)</h2>
+<p>Already set up: <code>.env</code> exists, <code>data/</code> is its own repo with an upstream, and the <code>claude</code> CLI is signed in.</p>
+<pre><code>cd D:\Apps\GIS-AI-Assists
+git pull
+npm install
+npm run ai-host        <span class="c"># leave running; takes a single-instance lock</span></code></pre>
+<p>Required <code>.env</code> values here: <code>GIS_AI_RELAY_ENABLED=true</code>, the shared <code>GIS_AI_RELAY_TOPIC</code>, <code>GIS_AI_HOST_COMMAND=claude</code> and <code>GIS_AI_HOST_ARGS=-p,/gis-ai-inbox</code>.</p>
+<p>Replies are pushed automatically at the end of each round.</p>
+<p>Optional: run <code>npm start</code> here too if you want to see the UI on this machine.</p>
+
+<h2>2. Remote GIS machine (no Claude)</h2>
+<h3>Prerequisites</h3>
+<p>Node.js and Git, plus read/write access to the <code>gis-data</code> GitHub repo. <strong>No Claude, no Claude Code CLI, no sign-in.</strong></p>
+
+<h3>Install</h3>
+<pre><code>git clone https://github.com/dhetto76/gis-ai-assists D:\Apps\GIS-AI-Assists
+cd D:\Apps\GIS-AI-Assists
+git clone https://github.com/dhetto76/gis-data.git data   <span class="c"># its own repo, not a subfolder of the app repo</span>
+git -C data branch -u origin/main
+Copy-Item .env.example .env
+npm install
+npm run build          <span class="c"># builds the UI that npm start serves</span></code></pre>
+
+<h3>Configure <code>.env</code></h3>
+<table>
+  <tr><th>Key</th><th>Value</th></tr>
+  <tr><td><code>GIS_MACHINE_ID</code></td><td><strong>A unique ID</strong>, e.g. <code>GIS-02</code>. It must differ from the AI host's ID, because runs are published by the machine that produced them.</td></tr>
+  <tr><td><code>GIS_USER</code></td><td>The analyst on that machine</td></tr>
+  <tr><td><code>GIS_AI_RELAY_ENABLED</code></td><td><code>true</code> if the machine can reach the ntfy server; otherwise <code>false</code>, and the AI host picks up requests on its periodic check (<code>GIS_AI_SYNC_INTERVAL_MS</code>, 3 min by default).</td></tr>
+  <tr><td><code>GIS_AI_RELAY_SERVER</code>, <code>GIS_AI_RELAY_TOPIC</code></td><td>The same values as the AI host</td></tr>
+  <tr><td><code>GIS_AI_HOST_COMMAND</code>, <code>GIS_AI_HOST_ARGS</code>, <code>GIS_AI_ROUND_TIMEOUT_MS</code></td><td>Not used on this machine; leave them as they are.</td></tr>
+  <tr><td><code>GIS_AI_AUTO_APPROVE*</code></td><td>The approval policy for actions run on this machine</td></tr>
+</table>
+
+<h3>Run</h3>
+<pre><code>npm start              <span class="c"># UI + API on http://localhost:4310</span></code></pre>
+
+<h3>Daily loop on the remote machine</h3>
+<ol>
+  <li>Make a request in the UI. It is pushed automatically.</li>
+  <li>Wait. The AI host picks it up within its check interval (3 min with the relay off), replies, and pushes. The app pulls within 60 s, and the page refreshes with the reply.</li>
+  <li>Approve or run actions. The results are pushed automatically, and the AI host reads them on its next check.</li>
+</ol>
+
+<div class="note"><strong>The first push may ask for a GitHub sign-in.</strong> Sign in once (for example with <code>git -C data push</code> from a terminal) so that Git Credential Manager stores it. The app syncs in the background and cannot show a sign-in prompt, so without stored credentials it prints <code>WARNING: git push failed</code>.</div>
+
+<h2>Things to remember</h2>
+<ul>
+  <li><strong>Don't copy <code>runs/</code> between machines.</strong> A run is published only by the machine that produced it.</li>
+  <li><strong>Keep credentials and connection files out of <code>data/</code>.</strong> They would be pushed to GitHub.</li>
+  <li><strong>Run the AI host as a non-admin account.</strong></li>
+  <li><strong>Watch for <code>WARNING:</code> lines</strong> in the AI host log and the <code>npm start</code> window. They mean a sync failed, so the other machine may not see the latest data yet. Each sync retries automatically.</li>
+  <li><strong>Updating the app:</strong> on each machine run <code>git pull</code> and <code>npm install</code>. On the remote machine also run <code>npm run build</code>. Then restart <code>npm start</code> or <code>npm run ai-host</code>.</li>
+</ul>
+</main>
+</body>
+</html>
