@@ -43,7 +43,8 @@ async function round(trigger: string) {
     const count = await waitingCount(); await log(`${trigger}: inbox contains ${count} request${count === 1 ? '' : 's'} waiting for AI.`); if (!count) return;
     const stamp = new Date().toISOString().replace(/[:.]/g, '-'); const rawPath = path.join(rawDir, `${stamp}.jsonl`); const started = Date.now();
     await log('Starting unattended AI round. The AI may not run GIS tools or ask blocking questions.');
-    const host = await resolveHostCommand(config.host.command, config.host.args);
+    const allowed = config.host.allowedTools.length ? ['--allowedTools', ...config.host.allowedTools] : [];
+    const host = await resolveHostCommand(config.host.command, [...config.host.args, ...allowed]);
     const child = spawn(host.command, host.args, { cwd: process.cwd(), shell: host.shell, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, GIS_AI_UNATTENDED: '1' } }); let raw = '';
     child.stdout.on('data', (chunk) => { raw += chunk; void writeFile(rawPath, raw); }); child.stderr.on('data', (chunk) => { raw += chunk; void writeFile(rawPath, raw); });
     const result = await new Promise<{ code: number | null; timedOut: boolean }>((resolve) => { let timedOut = false; const timer = setTimeout(() => { timedOut = true; killTree(child); }, config.host.timeout); child.on('close', (code) => { clearTimeout(timer); resolve({ code, timedOut }); }); child.on('error', (error) => { clearTimeout(timer); void log(`Could not start AI command: ${error.message}`); resolve({ code: -1, timedOut: false }); }); });

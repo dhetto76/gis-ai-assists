@@ -18,5 +18,10 @@ export const config = {
   gitSync: { enabled: asBool(process.env.GIS_AI_GIT_SYNC, true), interval: asInt(process.env.GIS_AI_DATA_SYNC_MS, 60_000) },
   /** Read-only catalogue tools may run without a click. Writes always need a person. */
   autoApprove: { enabled: asBool(process.env.GIS_AI_AUTO_APPROVE), tools: asList(process.env.GIS_AI_AUTO_APPROVE_TOOLS || 'qc.inspect,qc.recheck,gp.describe,migration.validate,migration.reconcile') },
-  host: { command: process.env.GIS_AI_HOST_COMMAND || 'claude', args: (process.env.GIS_AI_HOST_ARGS || '-p,/gis-ai-inbox').split(','), timeout: asInt(process.env.GIS_AI_ROUND_TIMEOUT_MS, 3_600_000) },
+  host: { command: process.env.GIS_AI_HOST_COMMAND || 'claude', args: (process.env.GIS_AI_HOST_ARGS || '-p,/gis-ai-inbox').split(','), timeout: asInt(process.env.GIS_AI_ROUND_TIMEOUT_MS, 3_600_000),
+    /**
+     * Passed as --allowedTools: the only things the unattended round may do without a person. Given on the
+     * command line because a project's .claude/settings.json is ignored until the folder is trusted interactively.
+     */
+    allowedTools: asList(process.env.GIS_AI_HOST_ALLOWED_TOOLS || 'Bash(npm run cli -- inbox),Bash(npm run cli -- evidence *),Bash(npm run cli -- reply *),Edit(/logs/replies/**)') },
 };
