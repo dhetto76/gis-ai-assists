@@ -5,6 +5,7 @@ import { config } from './config.js';
 import { store } from './store.js';
 import { subscribe, publish } from './relay.js';
 import { syncData } from './git-sync.js';
+import { resolveHostCommand, killTree } from './host-command.js';
 
 const logDir = path.resolve('logs'); const rawDir = path.join(logDir, 'raw'); const lockPath = path.resolve('server/.ai-host.lock');
 await mkdir(rawDir, { recursive: true });
@@ -42,9 +43,10 @@ async function round(trigger: string) {
     const count = await waitingCount(); await log(`${trigger}: inbox contains ${count} request${count === 1 ? '' : 's'} waiting for AI.`); if (!count) return;
     const stamp = new Date().toISOString().replace(/[:.]/g, '-'); const rawPath = path.join(rawDir, `${stamp}.jsonl`); const started = Date.now();
     await log('Starting unattended AI round. The AI may not run GIS tools or ask blocking questions.');
-    const child = spawn(config.host.command, config.host.args, { cwd: process.cwd(), shell: false, windowsHide: true, env: { ...process.env, GIS_AI_UNATTENDED: '1' } }); let raw = '';
+    const host = await resolveHostCommand(config.host.command, config.host.args);
+    const child = spawn(host.command, host.args, { cwd: process.cwd(), shell: host.shell, windowsHide: true, env: { ...process.env, GIS_AI_UNATTENDED: '1' } }); let raw = '';
     child.stdout.on('data', (chunk) => { raw += chunk; void writeFile(rawPath, raw); }); child.stderr.on('data', (chunk) => { raw += chunk; void writeFile(rawPath, raw); });
-    const result = await new Promise<{ code: number | null; timedOut: boolean }>((resolve) => { let timedOut = false; const timer = setTimeout(() => { timedOut = true; child.kill(); }, config.host.timeout); child.on('close', (code) => { clearTimeout(timer); resolve({ code, timedOut }); }); child.on('error', (error) => { clearTimeout(timer); void log(`Could not start AI command: ${error.message}`); resolve({ code: -1, timedOut: false }); }); });
+    const result = await new Promise<{ code: number | null; timedOut: boolean }>((resolve) => { let timedOut = false; const timer = setTimeout(() => { timedOut = true; killTree(child); }, config.host.timeout); child.on('close', (code) => { clearTimeout(timer); resolve({ code, timedOut }); }); child.on('error', (error) => { clearTimeout(timer); void log(`Could not start AI command: ${error.message}`); resolve({ code: -1, timedOut: false }); }); });
     await log(result.timedOut ? `Round stopped at the ${Math.round(config.host.timeout / 60000)} minute limit.` : `Round finished in ${Math.round((Date.now() - started) / 1000)}s with exit code ${result.code}.`);
     await sync(`AI replies (${config.machine})`); // push the replies before signalling, so the signal never arrives first
     if (result.code === 0) { await publish('ai-reply'); await log('Reply signal sent.'); }
