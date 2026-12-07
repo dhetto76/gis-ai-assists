@@ -4,7 +4,9 @@
  *   npm run cli -- evidence <AI0001>     evidence checks for every completed run on a request
  *   npm run cli -- reply <file.json>     validate and append a reply (sections format)
  */
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
+import path from 'node:path';
+import { screenshotPath } from './screenshots.js';
 import { randomUUID } from 'node:crypto';
 import { config } from './config.js';
 import { store } from './store.js';
@@ -18,7 +20,17 @@ const [command, arg] = process.argv.slice(2);
 const print = (value: unknown) => process.stdout.write(`${JSON.stringify(value, null, 2)}\n`);
 
 async function main() {
-  if (command === 'inbox') { print((await store.view()).filter((r) => r.state === 'waiting-ai')); return; }
+  if (command === 'inbox') {
+    // Pictures the asker attached, as files the round may open with Read (only files that exist; old SS ids have none).
+    const file = async (name: string) => { try { const p = screenshotPath(name); const rel = path.relative(process.cwd(), p); return (await stat(p)).isFile() ? (rel.startsWith('..') || path.isAbsolute(rel) ? p : rel).split(path.sep).join('/') : undefined; } catch { return undefined; } };
+    const waiting = (await store.view()).filter((r) => r.state === 'waiting-ai');
+    print(await Promise.all(waiting.map(async (r) => {
+      const attached = [...r.screenshots.map((name) => ({ name, from: 'question' })), ...r.replies.filter((x) => x.via === 'person').flatMap((x) => x.screenshots.map((name) => ({ name, from: `follow-up ${x.at}` })))];
+      const pictures = (await Promise.all(attached.map(async (p) => ({ ...p, file: await file(p.name) })))).filter((p) => p.file);
+      return pictures.length ? { ...r, pictures } : r;
+    })));
+    return;
+  }
   if (command === 'evidence') {
     const request = (await store.view()).find((r) => r.id === arg || r.uid === arg); if (!request) throw new Error(`Request ${arg} not found`);
     print({ id: request.id, requester: { workspace: request.snapshot.workspace, version: request.snapshot.version }, evidence: request.evidence }); return;

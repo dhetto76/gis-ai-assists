@@ -13,6 +13,8 @@ Run `npm run cli -- inbox`. Each request has `snapshot` (the requester's workspa
 
 `replies` holds the whole thread in order. Entries with `"via": "person"` are **follow-ups from the asker**, and their words are in `message`. A request whose `waitingReason` is `Follow-up to answer` is waiting on your answer to its latest follow-up.
 
+A request may have `pictures`: screenshots the asker pasted, each with `from` (the question, or the follow-up it came with) and `file`. **Open every picture with the Read tool before you answer**, and treat what it shows as part of the question. A follow-up may be only pictures; its `message` is then empty. A picture shows what the person saw; it is not evidence of a run. Never repeat passwords, keys or personal data you see in a picture.
+
 ## 2. Check evidence before treating a run's result as fact
 
 For every completed run you rely on, run `npm run cli -- evidence <AI id>` (it is also in the inbox as `evidence`). A run is evidence only if `isEvidence` is true. That means all three checks passed:

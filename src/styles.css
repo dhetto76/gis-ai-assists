@@ -16,3 +16,28 @@
 .action-params,.run-result{margin-top:6px;font-size:9px;background:#f7faf9;border:1px solid #e3ebe8;border-radius:6px;padding:6px 9px}.action-params summary,.run-result summary{cursor:pointer;font-weight:700;color:#3f4d49}.action-params pre,.run-result pre{margin:6px 0 0;max-height:320px;overflow:auto;font-size:9px;background:#fff;border:1px solid #e9efed;border-radius:4px;padding:6px;white-space:pre-wrap;overflow-wrap:anywhere}.action-params pre.script{background:#1f2624;color:#e4efe9}.action-params small{display:block;margin-top:6px;color:#8a6a2a;font-weight:700}.action-card.write .action-params{border-color:#f0d9a8;background:#fffaf0}
 .update-banner{display:flex;gap:10px;align-items:flex-start;margin:0 0 12px;padding:10px 12px;border-radius:8px;background:#eef6ff;border:1px solid #c7dcf5;color:#24496f;font-size:11px}.update-banner p{margin:3px 0 0}.update-banner small{color:#5b7593}.update-banner>div{flex:1;min-width:0}.update-banner button{border:0;border-radius:6px;background:#2f6fb3;color:#fff;font-weight:700;padding:7px 12px;cursor:pointer;white-space:nowrap}.update-banner button:disabled{opacity:.6}
 .folders-modal .folder-list{list-style:none;margin:0 0 14px;padding:0;display:grid;gap:6px}.folder-list li{display:flex;align-items:center;gap:8px;border:1px solid #e2e8e6;border-radius:8px;padding:8px 10px;font-size:11px;color:#3d4a46}.folder-list code{flex:1;word-break:break-all}.folder-list button{display:flex;align-items:center;gap:4px;height:26px;border-radius:6px;padding:0 9px;font-size:9px;font-weight:700;cursor:pointer}.folder-list .folder-empty{color:#b1493a;border-style:dashed}.folder-tag{font-size:8px;font-weight:700;color:#71847e;background:#f0f3f2;border-radius:5px;padding:3px 6px}.drive-picks{display:flex;flex-wrap:wrap;align-items:center;gap:6px}.drive-picks small{width:100%;font-size:10px;font-weight:700;color:#4b5854}.drive-picks button{display:flex;align-items:center;gap:5px;border:1px solid #d8dfdc;background:#fff;color:#283531;border-radius:7px;padding:6px 10px;font-size:11px;cursor:pointer}.drive-picks button.picked{border-color:#176451;background:#f2f8f6;color:#176451}
+
+/* 0.4.3: sidebar states, pasted pictures, folder warning */
+nav button.nav-link b.warn{background:#5a3b12;color:#ffd79a}
+nav button.nav-soon{opacity:.45;cursor:default}
+nav button.nav-soon small{margin-left:auto;font-size:9px;text-transform:uppercase;letter-spacing:.12em;border:1px solid #2c4740;border-radius:10px;padding:1px 7px}
+.follow-up-box .follow-up-buttons{display:flex;gap:6px;align-items:end}
+.attach{height:38px;width:38px;border:1px solid #d8dfdc;border-radius:8px;background:#fff;color:#4c5d58;display:grid;place-items:center;cursor:pointer;flex:none}
+.attach:hover:not(:disabled){border-color:#3b8d74;color:#176451}
+.attach:disabled{opacity:.45;cursor:default}
+.picture-tray{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.picture-tray figure{position:relative;margin:0;width:72px;height:54px;border:1px solid var(--line);border-radius:7px;overflow:hidden;background:#f2f5f4}
+.picture-tray img{width:100%;height:100%;object-fit:cover;display:block}
+.picture-tray figure button{position:absolute;top:3px;right:3px;width:18px;height:18px;border:0;border-radius:50%;background:#0b1916cc;color:#fff;display:grid;place-items:center;cursor:pointer;padding:0}
+.picture-tray small{font-size:10px;color:var(--muted);flex-basis:100%}
+.new-pictures{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:-4px 0 12px}
+.new-pictures .picture-tray{flex-basis:100%}
+.new-pictures>small{font-size:11px;color:var(--muted)}
+.sent-pictures{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.sent-pictures a{display:block;width:150px;height:100px;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:#f2f5f4}
+.sent-pictures img{width:100%;height:100%;object-fit:cover;display:block}
+.sent-pictures a:hover{border-color:#3b8d74}
+.folder-warning{display:flex;gap:9px;align-items:flex-start;margin:10px 0;padding:10px 12px;border:1px solid #f0d199;background:#fff8ea;border-radius:8px;color:#6b4a12;font-size:11px}
+.folder-warning p{margin:0;flex:1;line-height:1.45}
+.folder-warning svg{flex:none;margin-top:1px}
+.folder-warning button{flex:none;display:flex;gap:6px;align-items:center;border:1px solid #d9a94c;background:#fff;color:#6b4a12;border-radius:7px;padding:6px 10px;font-size:11px;font-weight:700;cursor:pointer}

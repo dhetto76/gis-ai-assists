@@ -46,6 +46,12 @@ npm run cli -- evidence AI0001    # is each completed run usable as evidence?
 npm run cli -- reply reply.json   # validate and append a sectioned reply
 ```
 
+## Pictures in a request or follow-up
+
+Paste a screenshot into the question or the reply box with **Ctrl+V**, drop an image file on it, or use the picture button. Up to 6 pictures per message (PNG, JPEG, GIF or WebP, 8 MB each); a follow-up may be only pictures. They are saved in the synced data folder (`data/screenshots/`) and shown as thumbnails in the thread. The inbox lists them under `pictures`, and the unattended round may read only that folder (`Read(/data/screenshots/**)` is added to its allowed tools unless `GIS_AI_HOST_ALLOWED_TOOLS` is set). Pictures are not scrubbed for secrets the way text is, so crop out anything private.
+
+After an update the open page reloads itself once the app is back on the new version.
+
 ## Files and GIS editing on a GIS machine
 
 The AI never touches a GIS machine itself. It proposes actions, and they run on the requester's machine once approved. Their results (`actionRecords[].result.data`) sync back for the AI's next round.

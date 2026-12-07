@@ -19,7 +19,7 @@ export async function executeAction(request: RequestView, action: Action, rawTar
     const blocker = startBlocker(action, request.actionRecords); if (blocker) throw new Error(blocker);
     const target: ExecTarget = action.type === 'run' ? validateTarget(action, rawTarget) : { workspace: '-', version: config.version };
     const scope = { workspace: target.workspace, version: target.version, approval: how.approval, workspaceSource: needsWorkspace(action) ? how.workspaceSource : undefined, tool: action.type === 'run' ? action.tool : undefined };
-    const where = action.type === 'update' ? ` (install ${action.version})` : needsWorkspace(action) ? ` on ${target.version}` : action.type === 'run' && action.tool.startsWith('py.') ? ' (Python on this machine, no workspace)' : ' (allowed folders on this machine)';
+    const where = action.type === 'update' ? ` (install ${action.version})` : needsWorkspace(action) ? ` on ${target.version}` : action.type === 'run' && action.tool.startsWith('py.') ? ' (Python on this machine, no workspace)' : ' (file action; only folders in this machine\'s Allowed folders list)';
     const source = { 'request-history': 'last manual approval for this request', 'user-history': 'your last manual approval', 'request-snapshot': 'the workspace on the request', chosen: 'chosen' }[how.workspaceSource ?? 'chosen'];
     const note = how.approval === 'auto' ? `Auto-approved${where}${needsWorkspace(action) ? ` (${source})` : ''}` : `Approved by user${where}`;
     await store.append('actions', actionRecord(request.uid, action.aid, 'approved', note, scope)); notify();

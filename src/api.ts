@@ -4,7 +4,9 @@ export const api = {
   requests: () => json<Request[]>('/api/requests'), packs: () => json<Pack[]>('/api/packs'), health: () => json<Health>('/api/health'),
   create: (body: unknown) => json('/api/requests', { method: 'POST', body: JSON.stringify(body) }),
   approve: (uid: string, aid: string, target: { workspace: string; version: string }, confirmation = '') => json(`/api/requests/${uid}/actions/${aid}/approve`, { method: 'POST', body: JSON.stringify({ ...target, confirmation }) }),
-  followUp: (uid: string, text: string) => json(`/api/requests/${uid}/messages`, { method: 'POST', body: JSON.stringify({ text }) }),
+  followUp: (uid: string, text: string, screenshots: string[] = []) => json(`/api/requests/${uid}/messages`, { method: 'POST', body: JSON.stringify({ text, screenshots }) }),
+  /** Uploads one pasted or attached picture; returns the name to send with the request or follow-up. */
+  uploadScreenshot: (dataUrl: string) => json<{ name: string }>('/api/screenshots', { method: 'POST', body: JSON.stringify({ dataUrl }) }),
   install: (version: string, confirmation: string) => json<{ from: string; to: string }>('/api/update', { method: 'POST', body: JSON.stringify({ version, confirmation }) }),
   allowedFolders: () => json<AllowedFolders>('/api/allowed-folders'),
   allowFolder: (path: string, confirmation: string) => json<AllowedFolders>('/api/allowed-folders', { method: 'POST', body: JSON.stringify({ path, confirmation }) }),

@@ -3,15 +3,26 @@ import path from 'node:path';
 const asBool = (value: string | undefined, fallback = false) => value == null ? fallback : /^(1|true|yes)$/i.test(value);
 const asInt = (value: string | undefined, fallback: number) => value && Number.isFinite(Number(value)) ? Number(value) : fallback;
 const asList = (value: string | undefined, separator = ',') => (value || '').split(separator).map((v) => v.trim()).filter(Boolean);
+/**
+ * A Claude Code permission path for a folder: /rel/** inside the app folder (relative to the project), else
+ * //abs/** (on Windows D:\x becomes //d/x).
+ */
+export const permissionPath = (folder: string, cwd = process.cwd()) => {
+  const rel = path.relative(cwd, folder);
+  if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) return `/${rel.split(path.sep).join('/')}/**`;
+  const abs = path.resolve(folder).split(path.sep).join('/').replace(/^([A-Za-z]):/, (_m, d: string) => `/${d.toLowerCase()}`);
+  return `/${abs.startsWith('/') ? abs : `/${abs}`}/**`;
+};
+const dataDir = path.resolve(process.env.GIS_AI_DATA_DIR || './data');
 
 export const config = {
   port: asInt(process.env.PORT, 4310),
   machine: process.env.GIS_MACHINE_ID || 'GIS-01',
   user: process.env.GIS_USER || process.env.USERNAME || 'Analyst',
-  version: '0.4.2',
+  version: '0.4.3',
   /** Full path of the Git executable used for every Git command. */
   git: process.env.GIS_AI_GIT || 'C:\\Apps\\PortableGit\\bin\\git.exe',
-  dataDir: path.resolve(process.env.GIS_AI_DATA_DIR || './data'),
+  dataDir,
   /** Local folder where this machine's GIS runner writes run folders (each with manifest.json). */
   runsDir: path.resolve(process.env.GIS_AI_RUNS_DIR || './runs'),
   relay: { enabled: asBool(process.env.GIS_AI_RELAY_ENABLED), server: process.env.GIS_AI_RELAY_SERVER || 'https://ntfy.sh', topic: process.env.GIS_AI_RELAY_TOPIC || '' },
@@ -36,7 +47,9 @@ export const config = {
      * Passed as --allowedTools: the only things the unattended round may do without a person. Given on the
      * command line because a project's .claude/settings.json is ignored until the folder is trusted interactively.
      */
-    allowedTools: asList(process.env.GIS_AI_HOST_ALLOWED_TOOLS || 'Bash(npm run cli -- inbox),Bash(npm run cli -- evidence *),Bash(npm run cli -- reply *),Edit(/logs/replies/**),Edit(/logs/develop/**)'),
+    allowedTools: asList(process.env.GIS_AI_HOST_ALLOWED_TOOLS || 'Bash(npm run cli -- inbox),Bash(npm run cli -- evidence *),Bash(npm run cli -- reply *),Edit(/logs/replies/**),Edit(/logs/develop/**)').concat(
+      // Pictures the asker attached (npm run cli -- inbox lists them under "pictures"): the round may look at them, nothing else.
+      process.env.GIS_AI_HOST_ALLOWED_TOOLS ? [] : [`Read(${permissionPath(path.join(dataDir, 'screenshots'))})`]),
     /** Before each round the host fast-forwards its own code to origin/main and restarts if it changed (only when on main with no local edits). */
     autoPull: asBool(process.env.GIS_AI_HOST_AUTO_PULL, true) },
   /**

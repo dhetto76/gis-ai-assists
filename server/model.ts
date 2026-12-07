@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { normalizeReply } from './reply-format.js';
+import { SCREENSHOT_NAME } from './screenshots.js';
 
 export const RequestState = z.enum(['waiting-ai', 'waiting-user', 'running', 'answered', 'closed']);
 export const ActionState = z.enum(['proposed', 'approved', 'running', 'done', 'failed', 'rejected', 'cancelled']);
@@ -23,7 +24,8 @@ export const RequestSchema = z.object({
   question: z.string().min(3).max(10000), snapshot: SnapshotSchema,
   /** Scope unit shown on titles and run names, e.g. "SM + BIV". One thread per scope unit. */
   scopeTag: z.string().max(80).optional(),
-  screenshots: z.array(z.string().regex(/^SS\d{4,}$/)).default([]),
+  /** Pictures attached by the asker: file names in the data folder's screenshots/. */
+  screenshots: z.array(z.string().regex(SCREENSHOT_NAME)).max(6).default([]),
   state: RequestState, waitingReason: z.string(), createdBy: z.string(), createdAt: z.string().datetime(), machine: z.string(), toolVersion: z.string(),
 });
 export type Request = z.infer<typeof RequestSchema>;
@@ -67,6 +69,8 @@ export const ReplySchema = z.preprocess(normalizeReply, z.object({
   actions: z.array(ActionSchema).max(10).default([]), via: z.enum(['ai', 'person']), by: z.string(), at: z.string().datetime(), machine: z.string(),
   /** A follow-up from the asker (via 'person'): their words, as typed. */
   message: z.string().max(10000).optional(),
+  /** Pictures the asker attached to a follow-up: file names in the data folder's screenshots/. */
+  screenshots: z.array(z.string().regex(SCREENSHOT_NAME)).max(6).default([]),
 }));
 export type Reply = z.infer<typeof ReplySchema>;
 

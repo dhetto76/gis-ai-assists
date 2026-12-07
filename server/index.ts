@@ -16,9 +16,13 @@ import { ReplySchema, RequestSchema, type Action } from './model.js';
 import { installRelease, restartApp } from './self-update.js';
 import { versionAtLeast } from './actions.js';
 import { allowedFolders, isLocalUi, localDrives } from './allowed-folders.js';
+import { checkScreenshots, saveScreenshot, screenshotPath, SCREENSHOT_NAME } from './screenshots.js';
 
 const app = express(); const clients = new Set<express.Response>();
-app.use(cors()); app.use(express.json({ limit: '2mb' }));
+app.use(cors());
+/** Pictures are larger than any other body, so only their upload route takes up to 12 MB (8 MB once decoded). */
+const smallJson = express.json({ limit: '2mb' }); const pictureJson = express.json({ limit: '12mb' });
+app.use((req, res, next) => (req.path === '/api/screenshots' ? pictureJson : smallJson)(req, res, next));
 const broadcast = (event = 'change') => { for (const client of clients) client.write(`event: ${event}\ndata: ${JSON.stringify({ at: new Date().toISOString() })}\n\n`); };
 
 /**
@@ -44,7 +48,7 @@ const asyncRoute = (fn: express.RequestHandler): express.RequestHandler => (req,
 const availableRelease = async () => (await store.releases().catch(() => [])).filter((r) => !versionAtLeast(config.version, r.version)).sort((a, b) => versionAtLeast(a.version, b.version) ? -1 : 1)[0];
 /** After an update is installed: push the records first, so every machine sees it, then restart on the new code. */
 const restartAfterUpdate = (version: string) => setTimeout(() => void (async () => { if (config.gitSync.enabled) { clearTimeout(syncTimer); await runSync().catch(() => undefined); } await restartApp(`Updated to ${version}.`); })(), 500);
-app.get('/api/health', asyncRoute(async (_req, res) => res.json({ ok: true, release: await availableRelease(), version: config.version, machine: config.machine, user: config.user, relay: config.relay.enabled ? 'connected' : 'fallback', host: 'unknown', autoApprove: config.autoApprove, sync: { enabled: config.gitSync.enabled, ...lastSync } })));
+app.get('/api/health', asyncRoute(async (_req, res) => res.json({ ok: true, release: await availableRelease(), version: config.version, machine: config.machine, user: config.user, relay: config.relay.enabled ? 'connected' : 'fallback', host: 'unknown', autoApprove: config.autoApprove, allowedFolders: allowedFolders.effective().length, sync: { enabled: config.gitSync.enabled, ...lastSync } })));
 
 /** Installs a release from the 'Update available' banner. A person types UPDATE. */
 app.post('/api/update', asyncRoute(async (req, res) => {
@@ -69,16 +73,30 @@ app.post('/api/allowed-folders/remove', asyncRoute(async (req, res) => {
   if (!localOnly(req, res)) return;
   await allowedFolders.remove(String(req.body.path || ''), config.user); console.log(`Allowed folders: ${config.user} removed ${req.body.path}.`); res.json(await foldersView(req));
 }));
-app.get('/api/packs', (_req, res) => res.json(packs.map((p) => ({ ...p, tools: p.tools.map(({ parameters: _parameters, requiredEntities: _required, ...tool }) => tool) }))));
+/**
+ * Pictures pasted or attached in the app. Uploaded first, then named in the request or follow-up that sends them.
+ * A page from another website may not upload; the file's own bytes must be PNG, JPEG, GIF or WebP.
+ */
+const sameSite = (req: express.Request) => { const origin = req.headers.origin; if (!origin) return true; try { return new URL(origin).host === req.headers.host; } catch { return false; } };
+app.post('/api/screenshots', asyncRoute(async (req, res) => {
+  if (!sameSite(req)) return res.status(403).json({ error: 'Pictures can be attached only from this app.' });
+  res.status(201).json({ name: await saveScreenshot(String(req.body?.dataUrl || '')) });
+}));
+app.get('/api/screenshots/:name', (req, res) => {
+  const name = String(req.params.name); if (!SCREENSHOT_NAME.test(name) || !name.includes('.')) return res.status(404).json({ error: 'Picture not found' });
+  res.set({ 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'", 'Cache-Control': 'private, max-age=86400, immutable' });
+  res.sendFile(screenshotPath(name), (error) => { if (error && !res.headersSent) res.status(404).json({ error: 'Picture not found' }); });
+});
+app.get('/api/packs',(_req, res) => res.json(packs.map((p) => ({ ...p, tools: p.tools.map(({ parameters: _parameters, requiredEntities: _required, ...tool }) => tool) }))));
 app.get('/api/requests', asyncRoute(async (_req, res) => res.json(await store.view())));
 app.get('/api/events', (req, res) => { res.set({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' }); res.flushHeaders(); res.write(`event: ready\ndata: {}\n\n`); clients.add(res); req.on('close', () => clients.delete(res)); });
 
 app.post('/api/requests', asyncRoute(async (req, res) => {
   const pack = findPack(String(req.body.pack)); if (!pack) return res.status(400).json({ error: 'Unknown domain pack' });
   const now = new Date().toISOString(); const captured = await adapter.capture(String(req.body.source || 'manual'), req.body.snapshot || {});
-  const scopeTag = String(req.body.scopeTag || '').trim() || undefined;
+  const scopeTag = String(req.body.scopeTag || '').trim() || undefined; const screenshots = await checkScreenshots(req.body.screenshots);
   const record = RequestSchema.parse({ id: await store.nextId('AI'), uid: randomUUID(), pack: pack.id, source: req.body.source || 'manual', question: req.body.question, scopeTag,
-    snapshot: scrubSecrets(captured, pack.denyFields), screenshots: req.body.screenshots || [], state: 'waiting-ai', waitingReason: 'New request', createdBy: config.user, createdAt: now, machine: config.machine, toolVersion: config.version });
+    snapshot: scrubSecrets(captured, pack.denyFields), screenshots, state: 'waiting-ai', waitingReason: 'New request', createdBy: config.user, createdAt: now, machine: config.machine, toolVersion: config.version });
   await store.append('requests', record); const relay = await publish('ai-request'); emit(); res.status(201).json({ record, relay });
 }));
 
@@ -92,11 +110,12 @@ app.post('/api/requests/:uid/close', asyncRoute(async (req, res) => {
 app.post('/api/requests/:uid/messages', asyncRoute(async (req, res) => {
   const request = (await store.view()).find((r) => r.uid === req.params.uid); if (!request) return res.status(404).json({ error: 'Request not found' });
   if (request.state === 'closed') return res.status(400).json({ error: 'This request is closed. Start a new request instead.' });
-  const text = String(req.body.text || '').trim();
-  if (!text) return res.status(400).json({ error: 'Write a message first.' });
+  const text = String(req.body.text || '').trim(); const screenshots = await checkScreenshots(req.body.screenshots);
+  if (!text && !screenshots.length) return res.status(400).json({ error: 'Write a message or paste a picture first.' });
   if (text.length > 10000) return res.status(400).json({ error: 'The message is too long (10,000 characters at most).' });
-  const message = scrubSecrets(text, findPack(request.pack)?.denyFields || []) as string;
-  const reply = ReplySchema.parse({ uid: randomUUID(), to: request.uid, sections: { conclusion: message, evidence: [] }, message,
+  const message = text ? scrubSecrets(text, findPack(request.pack)?.denyFields || []) as string : '';
+  const conclusion = message || `(${screenshots.length} picture${screenshots.length === 1 ? '' : 's'} attached)`;
+  const reply = ReplySchema.parse({ uid: randomUUID(), to: request.uid, sections: { conclusion, evidence: [] }, message: message || undefined, screenshots,
     version: config.version, via: 'person', by: config.user, at: new Date().toISOString(), machine: config.machine });
   await store.append('replies', reply);
   if (!config.gitSync.enabled) await publish('ai-request'); // with Git sync on, the signal goes out once the push lands
@@ -141,7 +160,10 @@ app.get('/api/dashboard', asyncRoute(async (req, res) => {
   res.json({ filtered: machine, machines, total: rows.length, totalAllMachines: all.length, states, actionCount: rows.reduce((n, r) => n + r.actionRecords.length, 0), runCount: (machine ? runs.filter((r) => r.producedBy === machine) : runs).length });
 }));
 
-app.use(express.static(path.resolve('dist'))); app.use((req, res, next) => req.method === 'GET' && !req.path.startsWith('/api/') ? res.sendFile(path.resolve('dist/index.html')) : next());
+/** index.html is always checked with the server, so a reload after an update gets the new page; its scripts have hashed names. */
+const noCache = (res: express.Response) => res.set('Cache-Control', 'no-cache');
+app.use(express.static(path.resolve('dist'), { setHeaders: (res, file) => { if (path.basename(file) === 'index.html') noCache(res); } }));
+app.use((req, res, next) => { if (req.method !== 'GET' || req.path.startsWith('/api/')) return next(); noCache(res); res.sendFile(path.resolve('dist/index.html')); });
 app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => { const message = error instanceof Error ? error.message : 'Unexpected error'; console.error(error); res.status(400).json({ error: message }); });
 
 await store.init();
