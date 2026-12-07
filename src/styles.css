@@ -15,12 +15,28 @@
 .message.follow-up{border-left:3px solid #8a9ca0;background:#f7f9f9}.message.follow-up p{white-space:pre-wrap}.follow-up-box{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end;padding:10px 20px;border-top:1px solid var(--line);background:#fff}.follow-up-box textarea{width:100%;resize:vertical;min-height:38px;max-height:200px;border:1px solid #d8dfdc;border-radius:8px;padding:9px 10px;font-size:11px;color:#283531;outline:0}.follow-up-box textarea:focus{border-color:#3b8d74;box-shadow:0 0 0 3px #3b8d7415}.follow-up-box .send{height:38px;border-radius:8px;padding:0 14px;font-size:11px;font-weight:700;cursor:pointer}.follow-up-box .send:disabled{opacity:.5;cursor:default}.follow-up-box .form-error{grid-column:1/-1;margin:0}
 .action-params,.run-result{margin-top:6px;font-size:9px;background:#f7faf9;border:1px solid #e3ebe8;border-radius:6px;padding:6px 9px}.action-params summary,.run-result summary{cursor:pointer;font-weight:700;color:#3f4d49}.action-params pre,.run-result pre{margin:6px 0 0;max-height:320px;overflow:auto;font-size:9px;background:#fff;border:1px solid #e9efed;border-radius:4px;padding:6px;white-space:pre-wrap;overflow-wrap:anywhere}.action-params pre.script{background:#1f2624;color:#e4efe9}.action-params small{display:block;margin-top:6px;color:#8a6a2a;font-weight:700}.action-card.write .action-params{border-color:#f0d9a8;background:#fffaf0}
 .update-banner{display:flex;gap:10px;align-items:flex-start;margin:0 0 12px;padding:10px 12px;border-radius:8px;background:#eef6ff;border:1px solid #c7dcf5;color:#24496f;font-size:11px}.update-banner p{margin:3px 0 0}.update-banner small{color:#5b7593}.update-banner>div{flex:1;min-width:0}.update-banner button{border:0;border-radius:6px;background:#2f6fb3;color:#fff;font-weight:700;padding:7px 12px;cursor:pointer;white-space:nowrap}.update-banner button:disabled{opacity:.6}
-.folders-modal .folder-list{list-style:none;margin:0 0 14px;padding:0;display:grid;gap:6px}.folder-list li{display:flex;align-items:center;gap:8px;border:1px solid #e2e8e6;border-radius:8px;padding:8px 10px;font-size:11px;color:#3d4a46}.folder-list code{flex:1;word-break:break-all}.folder-list button{display:flex;align-items:center;gap:4px;height:26px;border-radius:6px;padding:0 9px;font-size:9px;font-weight:700;cursor:pointer}.folder-list .folder-empty{color:#b1493a;border-style:dashed}.folder-tag{font-size:8px;font-weight:700;color:#71847e;background:#f0f3f2;border-radius:5px;padding:3px 6px}.drive-picks{display:flex;flex-wrap:wrap;align-items:center;gap:6px}.drive-picks small{width:100%;font-size:10px;font-weight:700;color:#4b5854}.drive-picks button{display:flex;align-items:center;gap:5px;border:1px solid #d8dfdc;background:#fff;color:#283531;border-radius:7px;padding:6px 10px;font-size:11px;cursor:pointer}.drive-picks button.picked{border-color:#176451;background:#f2f8f6;color:#176451}
+.folders-section .folder-list{list-style:none;margin:0 0 14px;padding:0;display:grid;gap:6px}.folder-list li{display:flex;align-items:center;gap:8px;border:1px solid #e2e8e6;border-radius:8px;padding:8px 10px;font-size:11px;color:#3d4a46}.folder-list code{flex:1;word-break:break-all}.folder-list button{display:flex;align-items:center;gap:4px;height:26px;border-radius:6px;padding:0 9px;font-size:9px;font-weight:700;cursor:pointer}.folder-list .folder-empty{color:#b1493a;border-style:dashed}.folder-tag{font-size:8px;font-weight:700;color:#71847e;background:#f0f3f2;border-radius:5px;padding:3px 6px}.drive-picks{display:flex;flex-wrap:wrap;align-items:center;gap:6px}.drive-picks small{width:100%;font-size:10px;font-weight:700;color:#4b5854}.drive-picks button{display:flex;align-items:center;gap:5px;border:1px solid #d8dfdc;background:#fff;color:#283531;border-radius:7px;padding:6px 10px;font-size:11px;cursor:pointer}.drive-picks button.picked{border-color:#176451;background:#f2f8f6;color:#176451}
 
-/* 0.4.3: sidebar states, pasted pictures, folder warning */
-nav button.nav-link b.warn{background:#5a3b12;color:#ffd79a}
-nav button.nav-soon{opacity:.45;cursor:default}
-nav button.nav-soon small{margin-left:auto;font-size:9px;text-transform:uppercase;letter-spacing:.12em;border:1px solid #2c4740;border-radius:10px;padding:1px 7px}
+/* 0.4.3/0.4.4: settings window, pasted pictures, folder warning */
+button.identity{width:100%;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer;border-radius:9px;padding:12px 8px 8px;margin-top:9px}
+button.identity:hover{background:#13261f}
+.identity-gear{margin-left:auto;position:relative;color:#7f9d94;display:grid;place-items:center}
+button.identity:hover .identity-gear{color:#eaf5f1}
+.identity-gear .attention{position:absolute;top:-3px;right:-4px;width:8px;height:8px;border-radius:50%;background:#f0a640;box-shadow:0 0 0 2px var(--nav)}
+.settings-modal{width:820px}
+.settings-modal .modal-head h2{display:flex;align-items:center;gap:8px}
+.settings-body{display:grid;grid-template-columns:200px minmax(0,1fr);gap:20px;margin-top:4px}
+.settings-nav{display:flex;flex-direction:column;gap:4px;margin:0;border-right:1px solid var(--line);padding-right:14px}
+.settings-nav button{display:flex;gap:9px;align-items:flex-start;text-align:left;border:0;background:transparent;border-radius:8px;padding:9px 10px;cursor:pointer;color:#45534f}
+.settings-nav button.active{background:#eaf3ef;color:#14221f}
+.settings-nav button:hover:not(.active){background:#f4f7f6}
+.settings-nav button svg{flex:none;margin-top:1px}
+.settings-nav b{display:block;font-size:12px}
+.settings-nav small{display:block;font-size:10px;color:var(--muted);margin-top:2px}
+.settings-section h3{margin:2px 0 4px;font-size:15px}
+.settings-section .section-intro{margin:0 0 14px;color:var(--muted);font-size:12px}
+.settings-section .folder-list{list-style:none;margin:0 0 14px;padding:0;display:grid;gap:6px}
+.section-actions{display:flex;justify-content:flex-end;margin:4px 0 12px}
 .follow-up-box .follow-up-buttons{display:flex;gap:6px;align-items:end}
 .attach{height:38px;width:38px;border:1px solid #d8dfdc;border-radius:8px;background:#fff;color:#4c5d58;display:grid;place-items:center;cursor:pointer;flex:none}
 .attach:hover:not(:disabled){border-color:#3b8d74;color:#176451}

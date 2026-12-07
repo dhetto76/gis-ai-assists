@@ -10,7 +10,7 @@ Read it first. It has the request (question, thread, machine), the `task` the in
 
 ## What to do
 
-1. Read the code you need: `README.md`, `server/packs.ts` (tool catalogue), `server/adapter.ts` (where tools run), `server/files.ts`, `server/index.ts` (API), `src/App.tsx` (UI), `.claude/commands/gis-ai-inbox.md` (what the inbox AI is told).
+1. Read the code you need: `README.md`, `server/packs.ts` (tool catalogue), `server/adapter.ts` (where tools run), `server/files.ts`, `server/index.ts` (API), `src/App.tsx` (UI), `src/settings.tsx` (this machine's settings window), `.claude/commands/gis-ai-inbox.md` (what the inbox AI is told).
 2. Make the **smallest change that does the task completely**, in the style of the surrounding code.
 3. Add or update tests (`server/*.test.ts`, Vitest) for the new behaviour.
 4. Run `npm test` and `npm run build` until both pass. The host runs both again before releasing; a failure means no release.
@@ -31,3 +31,7 @@ If the task cannot be done safely or sensibly, change nothing and write `{ "impo
 - **Keep every safeguard:** allowed folders, credential files never read, secret redaction, REPAIR for writes, UPDATE for installs, blocked DEFAULT/production writes, the empty-scope and `expectedCount` checks, explicit workspace/version. New tools that change anything are `mode: 'write'`.
 - Work only inside this worktree. Do not commit, tag or push: the host does that after its own checks.
 - Settings that differ per machine go in `.env` (add them to `.env.example` with a comment), never hard-coded paths.
+- **Where new UI goes. Never add a sidebar item.** The sidebar has Requests and the machine name, which opens Settings, and nothing else.
+  - Anything about one request (its result, a new action, a preview) goes **in that request**: its thread, its reply view or its action card (`src/App.tsx`).
+  - A setting for the whole machine that a person changes in the app goes in **Settings** as a new section: write one section component in `src/settings.tsx` and add it to `SECTIONS`. Where an action needs that setting, add a button on the action card that opens that section (like the "Settings › Allowed folders" button), not a menu item.
+  - Add a new page or sidebar item only when the request explicitly asks for one, and say so in `.release.json` notes.

@@ -28,13 +28,13 @@ async function realTarget(target: string) {
  * the app's "Allowed folders" panel). `credentials`: false refuses connection, key and .env files. Returns the absolute path.
  */
 export async function allowedPath(input: string, roots = currentAllowedFolders(), { credentials = false } = {}): Promise<string> {
-  if (!roots.length) throw new PathNotAllowedError(`No folders are allowed on ${config.machine}. A person at that machine adds them in the app's "Allowed folders" panel (or GIS_AI_ALLOWED_FOLDERS in its .env).`);
+  if (!roots.length) throw new PathNotAllowedError(`No folders are allowed on ${config.machine}. A person at that machine adds them in the app: click the machine name at the bottom of the sidebar, then Settings > Allowed folders (or GIS_AI_ALLOWED_FOLDERS in its .env).`);
   if (!path.isAbsolute(input)) throw new PathNotAllowedError(`Use a full path, e.g. ${roots[0]}\\…; got "${input}".`);
   const resolved = await realTarget(path.resolve(input));
   const realRoots = await Promise.all(roots.map((r) => realTarget(path.resolve(r))));
   if (!realRoots.some((root) => sameOrInside(resolved, root))) throw new PathNotAllowedError(`${input} is outside the allowed folders on ${config.machine} (${roots.join('; ')}).`);
   // The allowed-folders list itself (and its temporary copy) is changed only in the app, never by an action.
-  if (resolved.toLowerCase().startsWith((await realTarget(path.resolve(config.allowedFoldersFile))).toLowerCase())) throw new PathNotAllowedError(`${path.basename(resolved)} holds this machine's allowed folders; it is changed only in the app's "Allowed folders" panel.`);
+  if (resolved.toLowerCase().startsWith((await realTarget(path.resolve(config.allowedFoldersFile))).toLowerCase())) throw new PathNotAllowedError(`${path.basename(resolved)} holds this machine's allowed folders; it is changed only in the app (Settings > Allowed folders).`);
   if (!credentials && resolved.split(/[\\/]/).some((part) => NEVER_TOUCH.some((p) => p.test(part)))) throw new PathNotAllowedError(`${path.basename(resolved)} may hold credentials or keys, so it is never read or written.`);
   return resolved;
 }

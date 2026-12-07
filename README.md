@@ -52,11 +52,15 @@ Paste a screenshot into the question or the reply box with **Ctrl+V**, drop an i
 
 After an update the open page reloads itself once the app is back on the new version.
 
+## Where things go in the app
+
+The sidebar holds **Requests** and the machine name, nothing more. Everything about one request (results, actions, pictures) lives in that request's thread. Settings for the whole machine are sections of one **Settings** window, opened by clicking the machine name (`src/settings.tsx`, `SECTIONS`), and an action that needs a setting links to its section. New features follow the same rule, including the ones the development round builds (`.claude/commands/gis-ai-develop.md`).
+
 ## Files and GIS editing on a GIS machine
 
 The AI never touches a GIS machine itself. It proposes actions, and they run on the requester's machine once approved. Their results (`actionRecords[].result.data`) sync back for the AI's next round.
 
-**Allowed folders.** File and GIS actions may touch only this machine's allowed folders. A person at the machine chooses them in the app: sidebar → **Allowed folders**, pick a drive (`C:\`, `D:\`…) or type a full folder path, type ALLOW. Removing one is a click. Changes apply without a restart. The list is saved in `allowed-folders.local` in the app folder (git-ignored, never synced; `GIS_AI_ALLOWED_FOLDERS_FILE` moves it). It can be changed only from the app on that machine itself (a request from another computer or another web site is refused), never by an action, reply or update, and the file tools refuse that file. An empty list refuses every file action.
+**Allowed folders.** File and GIS actions may touch only this machine's allowed folders. A person at the machine chooses them in the app: click the machine name at the bottom of the sidebar → **Settings → Allowed folders** (or the button on a waiting file action's card), pick a drive (`C:\`, `D:\`…) or type a full folder path, type ALLOW. Removing one is a click. Changes apply without a restart. The list is saved in `allowed-folders.local` in the app folder (git-ignored, never synced; `GIS_AI_ALLOWED_FOLDERS_FILE` moves it). It can be changed only from the app on that machine itself (a request from another computer or another web site is refused), never by an action, reply or update, and the file tools refuse that file. An empty list refuses every file action.
 
 Folders can also be set in `.env` (shown read-only in the panel and added to the list):
 

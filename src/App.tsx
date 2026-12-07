@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Activity, Bot, Check, ChevronLeft, CircleAlert, Clock3, CornerDownRight, Filter, FolderOpen, HardDrive, Layers3, Map, MessageSquarePlus, Radio, RefreshCw, RotateCcw, Search, Send, ShieldCheck, Sparkles, X } from 'lucide-react';
+import { Activity, Bot, Check, ChevronLeft, CircleAlert, Clock3, CornerDownRight, Filter, FolderOpen, HardDrive, Layers3, Map, MessageSquarePlus, Radio, RefreshCw, RotateCcw, Search, Send, Settings, ShieldCheck, Sparkles, X } from 'lucide-react';
 import { api } from './api';
 import type { Action, ActionRecord, AllowedFolders, Health, Pack, Release, Reply, Request, Tool } from './types';
 import { AttachButton, MAX_PICTURES, PictureTray, SentPictures, usePictures } from './pictures';
+import { SettingsPanel, type SectionId } from './settings';
 
 /** What an action card needs to know about the machine this page runs on. */
 type Here = { machine: string; allowedFolders?: number; openFolders: () => void };
@@ -16,7 +17,7 @@ type Flash = { requestUid: string; replyUid: string; nonce: number };
 export function App() {
   const [requests, setRequests] = useState<Request[]>([]); const [packs, setPacks] = useState<Pack[]>([]); const [health, setHealth] = useState<Health>({ version: '', machine: '', user: '', relay: '', autoApprove: { enabled: false, tools: [] } });
   const [selected, setSelected] = useState<string>(); const [creating, setCreating] = useState(false); const [query, setQuery] = useState(''); const [stateFilter, setStateFilter] = useState('all'); const [machineFilter, setMachineFilter] = useState('all');
-  const [loading, setLoading] = useState(true); const [toast, setToast] = useState(''); const [flash, setFlash] = useState<Flash>(); const [foldersOpen, setFoldersOpen] = useState(false);
+  const [loading, setLoading] = useState(true); const [toast, setToast] = useState(''); const [flash, setFlash] = useState<Flash>(); const [settings, setSettings] = useState<SectionId>();
   const notify = useCallback((m: string) => { setToast(m); setTimeout(() => setToast(''), 2600); }, []);
   /** The app version this page was loaded from. When the app comes back on another version (an update), the page reloads. */
   const pageVersion = useRef('');
@@ -43,9 +44,9 @@ export function App() {
     <aside className="sidebar">
       <div className="brand"><div className="brandmark"><Map size={20}/></div><div><strong>GIS AI</strong><span>ASSIST</span></div></div>
       <button className="new-button" onClick={() => setCreating(true)}><MessageSquarePlus size={18}/> New request <kbd>N</kbd></button>
-      <nav><p>Workspace</p><button className="nav-active"><Layers3 size={18}/> Requests <b>{requests.length}</b></button><button className="nav-link" onClick={() => setFoldersOpen(true)} title="Choose which drives and folders file and GIS actions may use on this machine"><FolderOpen size={18}/> Allowed folders {health.allowedFolders !== undefined && <b className={health.allowedFolders === 0 ? 'warn' : ''} title={health.allowedFolders === 0 ? 'No folders allowed yet: file actions are refused' : undefined}>{health.allowedFolders === 0 ? 'none' : health.allowedFolders}</b>}</button><button className="nav-soon" disabled title="Not available yet"><Activity size={18}/> Activity <small>soon</small></button><button className="nav-soon" disabled title="Not available yet"><ShieldCheck size={18}/> Tool catalogue <small>soon</small></button></nav>
+      <nav><p>Workspace</p><button className="nav-active"><Layers3 size={18}/> Requests <b>{requests.length}</b></button></nav>
       <div className="sidebar-status"><div><span className="pulse"/><strong>AI Host</strong><small>{health.relay === 'connected' ? 'Signal relay online' : 'Periodic sync fallback'}</small></div><Radio size={17}/></div>
-      <div className="identity"><div className="avatar">{health.machine.slice(0,2)}</div><div><strong>{health.machine}</strong><small>GIS machine · v{health.version}{health.autoApprove.enabled ? ' · auto-approve on' : ''}</small></div></div>
+      <button className="identity" onClick={() => setSettings('folders')} title="Settings for this machine (allowed folders, …)"><div className="avatar">{health.machine.slice(0,2)}</div><div><strong>{health.machine}</strong><small>GIS machine · v{health.version}{health.autoApprove.enabled ? ' · auto-approve on' : ''}</small></div><span className="identity-gear"><Settings size={16}/>{health.allowedFolders === 0 && <i className="attention" title="No folders allowed yet: file actions are refused"/>}</span></button>
     </aside>
     <main>
       <header><div><h1>Requests</h1><p>Every question, answer, and approved GIS action in one place.</p></div>
@@ -62,10 +63,10 @@ export function App() {
           {machineFilter !== 'all' && <div className="filter-banner"><Filter size={14}/><span><b>Filtered</b> to machine {machineFilter} · showing {filtered.length} of {requests.length} requests</span><button onClick={() => setMachineFilter('all')}>Show all machines</button></div>}
           <div className="request-list">{loading ? <Empty text="Loading requests…"/> : filtered.length === 0 ? <Empty text="No requests match this view."/> : filtered.map((r) => <RequestRow key={r.uid} request={r} active={selected === r.uid} pack={packs.find((p) => p.id === r.pack)?.name || r.pack} onClick={() => setSelected(r.uid)}/>)}</div>
         </div>
-        {current ? <RequestDetail key={current.uid} request={current} pack={packs.find((p) => p.id === current.pack)} tools={packs.flatMap((p) => p.tools || [])} flash={flash?.requestUid === current.uid ? flash : undefined} onClose={() => setSelected(undefined)} notify={notify} here={{ machine: health.machine, allowedFolders: health.allowedFolders, openFolders: () => setFoldersOpen(true) }}/> : <div className="detail-empty"><Sparkles/><h2>Select a request</h2><p>Review its context, AI conclusion, and proposed actions.</p></div>}
+        {current ? <RequestDetail key={current.uid} request={current} pack={packs.find((p) => p.id === current.pack)} tools={packs.flatMap((p) => p.tools || [])} flash={flash?.requestUid === current.uid ? flash : undefined} onClose={() => setSelected(undefined)} notify={notify} here={{ machine: health.machine, allowedFolders: health.allowedFolders, openFolders: () => setSettings('folders') }}/> : <div className="detail-empty"><Sparkles/><h2>Select a request</h2><p>Review its context, AI conclusion, and proposed actions.</p></div>}
       </section>
     </main>
-    {creating && <NewRequest packs={packs} onClose={() => setCreating(false)} onCreated={() => { setCreating(false); void refresh(); }}/>} {foldersOpen && <AllowedFoldersPanel onClose={() => { setFoldersOpen(false); void refresh(); }} notify={notify}/>} {toast && <div className="toast"><Check size={17}/>{toast}</div>}
+    {creating && <NewRequest packs={packs} onClose={() => setCreating(false)} onCreated={() => { setCreating(false); void refresh(); }}/>} {settings && <SettingsPanel machine={health.machine} initial={settings} onClose={() => { setSettings(undefined); void refresh(); }} notify={notify}/>} {toast && <div className="toast"><Check size={17}/>{toast}</div>}
   </div>;
 }
 
@@ -154,7 +155,7 @@ function ActionCard({ request, action, tool, notify, here }: { request: Request;
     <div className="action-meta"><span>Target <b>{action.targetMachine}</b></span><span>Requires <b>v{action.requiresVersion}</b></span>{action.dependsOn && <span>Depends on <b>{action.dependsOn}</b></span>}</div>
     {record && <RecordDetail record={record} scopeTag={scopeOf(request)}/>}
     {verdict && <div className={`verdict ${verdict.isEvidence ? 'ok' : 'bad'}`}><b>{verdict.isEvidence ? 'Usable as evidence' : 'Not evidence'}</b>{verdict.checks.map((c) => <span key={c.name} className={c.ok ? 'ok' : 'bad'} title={c.detail}>{c.ok ? '✓' : '✗'} {c.name}{c.ok ? '' : `: ${c.detail}`}</span>)}</div>}
-    {canAct && noFolders && <div className="folder-warning"><CircleAlert size={15}/><p><b>No folders are allowed on {here.machine} yet,</b> so this action will be refused. Approving does not allow a folder. Add the drive or folder it needs first.</p><button type="button" onClick={here.openFolders}><FolderOpen size={14}/> Open Allowed folders</button></div>}
+    {canAct && noFolders && <div className="folder-warning"><CircleAlert size={15}/><p><b>No folders are allowed on {here.machine} yet,</b> so this action will be refused. Approving does not allow a folder. Add the drive or folder it needs first.</p><button type="button" onClick={here.openFolders}><FolderOpen size={14}/> Settings › Allowed folders</button></div>}
     {canAct && waitingOn && <p className="waits"><Clock3 size={13}/> {waitingOn}. It cannot start until that action is Done.</p>}
     {canAct && !waitingOn && !form && <div className="action-buttons">{!retry && <button className="reject" disabled={busy} onClick={reject}><X size={16}/> Reject</button>}<button className="approve" disabled={busy} onClick={startApprove}>{retry ? <><RotateCcw size={16}/> Retry</> : <><Check size={16}/>{action.type === 'update' ? 'Install update' : action.mode === 'write' ? 'Approve repair' : 'Approve & run'}</>}</button></div>}
     {canAct && !waitingOn && form && <div className="approve-form">
@@ -202,36 +203,6 @@ Type UPDATE to install.`); if (word === null) return;
     try { await api.install(release.version, word.trim()); notify(`Installed ${release.version}. The app is restarting…`); } catch (e) { setError(e instanceof Error ? e.message : 'Could not install the update'); setBusy(false); }
   };
   return <div className="update-banner"><Sparkles size={16}/><div><b>Version {release.version} is available</b> <small>(this machine: {current}{release.requestId ? ` · built for ${release.requestId}` : ''})</small><p>{release.summary}</p>{error && <p className="form-error"><CircleAlert size={13}/>{error}</p>}</div><button disabled={busy} onClick={() => void install()}>{busy ? 'Installing…' : 'Install update'}</button></div>;
-}
-
-/**
- * This machine's allowed folders: the only places approved file and GIS actions may use. A person here adds a drive or
- * folder (typing ALLOW) or removes one; .env entries are shown read-only. Changes apply without a restart.
- */
-function AllowedFoldersPanel({ onClose, notify }: { onClose: () => void; notify: (s: string) => void }) {
-  const [data, setData] = useState<AllowedFolders>(); const [folder, setFolder] = useState(''); const [confirmation, setConfirmation] = useState('');
-  const [busy, setBusy] = useState(false); const [error, setError] = useState('');
-  useEffect(() => { api.allowedFolders().then(setData).catch((e) => setError(e instanceof Error ? e.message : 'Could not load the allowed folders')); }, []);
-  const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
-  const add = async () => { setBusy(true); setError(''); try { setData(await api.allowFolder(folder.trim(), confirmation.trim())); notify(`${folder.trim()} is now allowed`); setFolder(''); setConfirmation(''); } catch (e) { setError(e instanceof Error ? e.message : 'Could not add the folder'); } finally { setBusy(false); } };
-  const remove = async (path: string) => { if (!confirm(`Stop allowing ${path}? File and GIS actions there will be refused.`)) return; setBusy(true); setError(''); try { setData(await api.removeFolder(path)); notify(`${path} is no longer allowed`); } catch (e) { setError(e instanceof Error ? e.message : 'Could not remove the folder'); } finally { setBusy(false); } };
-  const picks = (data?.drives || []).filter((d) => !data?.effective.some((f) => same(f, d)));
-  return <div className="modal-backdrop" onMouseDown={(e) => { if (e.currentTarget === e.target) onClose(); }}><div className="modal folders-modal">
-    <div className="modal-head"><div><span className="kicker">THIS MACHINE{data ? ` · ${data.machine}` : ''}</span><h2>Allowed folders</h2><p>Approved file and GIS actions may use only these folders. Changes apply at once; the AI cannot change this list.</p></div><button type="button" onClick={onClose}><X/></button></div>
-    {data && !data.canEdit && <p className="form-warn"><CircleAlert size={13}/> View only. Change this list in the app on {data.machine} itself (localhost).</p>}
-    <ul className="folder-list">
-      {data && data.effective.length === 0 && <li className="folder-empty">No folders are allowed: every file and GIS action is refused.</li>}
-      {data?.effective.map((f) => { const fromEnv = data.env.some((e) => same(e, f)); return <li key={f}><HardDrive size={15}/><code>{f}</code>{fromEnv ? <span className="folder-tag" title="Set by GIS_AI_ALLOWED_FOLDERS in this machine's .env">.env · read-only</span> : data.canEdit && <button className="reject" disabled={busy} onClick={() => void remove(f)}><X size={14}/> Remove</button>}</li>; })}
-    </ul>
-    {data?.canEdit && <>
-      {picks.length > 0 && <div className="drive-picks"><small>Drives on this machine</small>{picks.map((d) => <button key={d} type="button" className={same(folder.trim(), d) ? 'picked' : ''} onClick={() => setFolder(d)}><HardDrive size={14}/>{d}</button>)}</div>}
-      <label>Drive or folder <span>full path, e.g. C:\ or D:\GISData</span><input value={folder} onChange={(e) => setFolder(e.target.value)} placeholder="D:\GISData"/></label>
-      <label>Type ALLOW to let approved actions read and write in this folder<input value={confirmation} onChange={(e) => setConfirmation(e.target.value)}/></label>
-    </>}
-    {error && <p className="form-error"><CircleAlert size={15}/>{error}</p>}
-    <div className="privacy"><ShieldCheck size={18}/><p><b>Credential files (.env, .sde, keys) are never read, even inside an allowed folder.</b><span>Every write still needs a person to type REPAIR.</span></p></div>
-    <div className="modal-actions"><button type="button" className="cancel" onClick={onClose}>Close</button>{data?.canEdit && <button className="send" disabled={busy || !folder.trim() || confirmation.trim() !== 'ALLOW'} onClick={() => void add()}><Check size={17}/>{busy ? 'Saving…' : 'Allow folder'}</button>}</div>
-  </div></div>;
 }
 
 function KeyValue({ label, value }: { label: string; value: string }) { return <div className="key-value"><small>{label}</small><span>{value}</span></div>; }
