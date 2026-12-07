@@ -12,6 +12,7 @@ import { publishRuns } from './runs.js';
 import { FileStore } from './store.js';
 import { classifyFeature, evaluateTrace, TraceLog, type TraceNode } from './trace.js';
 import type { ActionRecord, RunRecord } from './model.js';
+import { config } from './config.js';
 
 const temps: string[] = []; const temp = async () => { const d = await mkdtemp(path.join(tmpdir(), 'gis-ai-')); temps.push(d); return d; };
 afterAll(async () => { await Promise.all(temps.map((d) => rm(d, { recursive: true, force: true }))); });
@@ -85,13 +86,13 @@ describe('trace logs', () => {
 });
 
 describe('data Git sync', () => {
-  const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  const git = (cwd: string, ...args: string[]) => execFileSync(config.git, ['-C', cwd, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
   const opts = { message: 'sync', machine: 'GIS-02' };
   /** A bare remote plus two clones (the AI host and a GIS machine), seeded with one commit. */
   async function setup(identity = true) {
     const root = await temp(); const remote = path.join(root, 'remote.git'); const host = path.join(root, 'host'); const gis = path.join(root, 'gis');
-    execFileSync('git', ['init', '--bare', '-b', 'main', remote]);
-    for (const dir of [host, gis]) { execFileSync('git', ['clone', remote, dir], { stdio: 'ignore' }); if (identity || dir === host) { git(dir, 'config', 'user.email', 't@example.com'); git(dir, 'config', 'user.name', 't'); } }
+    execFileSync(config.git, ['init', '--bare', '-b', 'main', remote]);
+    for (const dir of [host, gis]) { execFileSync(config.git, ['clone', remote, dir], { stdio: 'ignore' }); if (identity || dir === host) { git(dir, 'config', 'user.email', 't@example.com'); git(dir, 'config', 'user.name', 't'); } }
     await writeFile(path.join(host, 'seed.txt'), 'seed'); git(host, 'add', '.'); git(host, 'commit', '-m', 'seed'); git(host, 'push', '-u', 'origin', 'main');
     git(gis, 'pull', 'origin', 'main'); git(gis, 'branch', '--set-upstream-to=origin/main');
     return { remote, host, gis };
@@ -139,14 +140,14 @@ describe('data Git sync', () => {
   }, 30_000);
 
   it('warns, and keeps the local commit, when the branch has no upstream', async () => {
-    const root = await temp(); execFileSync('git', ['init', '-q', '-b', 'main', root]); git(root, 'config', 'user.email', 't@example.com'); git(root, 'config', 'user.name', 't');
+    const root = await temp(); execFileSync(config.git, ['init', '-q', '-b', 'main', root]); git(root, 'config', 'user.email', 't@example.com'); git(root, 'config', 'user.name', 't');
     await writeRecord(root, 'requests', 'r1.json', '{}');
     const result = await syncData(root, opts);
     expect(result.ok).toBe(false); expect(result.warnings[0]).toMatch(/no upstream/); expect(git(root, 'status', '--porcelain')).toBe('');
   });
 
   it('refuses to sync when the data folder is only a subfolder of another repository', async () => {
-    const root = await temp(); execFileSync('git', ['init', '-q', root]); const data = path.join(root, 'data'); await mkdir(data);
+    const root = await temp(); execFileSync(config.git, ['init', '-q', root]); const data = path.join(root, 'data'); await mkdir(data);
     const result = await syncData(data, opts); expect(result.ok).toBe(false); expect(result.warnings[0]).toMatch(/not its own Git repository/);
   });
 

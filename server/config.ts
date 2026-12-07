@@ -9,6 +9,8 @@ export const config = {
   machine: process.env.GIS_MACHINE_ID || 'GIS-01',
   user: process.env.GIS_USER || process.env.USERNAME || 'Analyst',
   version: '0.2.0',
+  /** Full path of the Git executable used for every Git command. */
+  git: process.env.GIS_AI_GIT || 'C:\\Apps\\PortableGit\\bin\\git.exe',
   dataDir: path.resolve(process.env.GIS_AI_DATA_DIR || './data'),
   /** Local folder where this machine's GIS runner writes run folders (each with manifest.json). */
   runsDir: path.resolve(process.env.GIS_AI_RUNS_DIR || './runs'),

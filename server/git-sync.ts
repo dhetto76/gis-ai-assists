@@ -1,12 +1,13 @@
 import { execFile } from 'node:child_process';
 import { realpath } from 'node:fs/promises';
 import { promisify } from 'node:util';
+import { config } from './config.js';
 
 const exec = promisify(execFile);
 export type SyncResult = { ok: boolean; head?: string; pulled: boolean; pushed: number; warnings: string[]; notes: string[] };
 
 async function git(dir: string, args: string[]) {
-  const { stdout } = await exec('git', ['-C', dir, ...args], { windowsHide: true, maxBuffer: 10 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
+  const { stdout } = await exec(config.git, ['-C', dir, ...args], { windowsHide: true, maxBuffer: 10 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
   return stdout.trim();
 }
 const msg = (e: unknown) => (e as { stderr?: string }).stderr?.trim() || (e instanceof Error ? e.message : String(e));
@@ -50,7 +51,7 @@ export function syncData(dir: string, opts: { message: string; machine: string }
 
     let upstream: string;
     try { upstream = await git(dir, ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}']); }
-    catch { warnings.push('WARNING: the data branch has no upstream; cannot pull or push. Run "git -C data branch -u origin/main".'); return { ok: false, pulled, pushed, warnings, notes }; }
+    catch { warnings.push(`WARNING: the data branch has no upstream; cannot pull or push. Run "${config.git}" -C data branch -u origin/main.`); return { ok: false, pulled, pushed, warnings, notes }; }
 
     // 2. Pull, then push. A rejected push means someone pushed in between: pull and try once more.
     let ok = true;
