@@ -11,6 +11,8 @@ import { store } from './store.js';
 import { publish } from './relay.js';
 import { ReplySchema } from './model.js';
 import { lintNewReply } from './reply-format.js';
+import { findTool } from './packs.js';
+import { versionAtLeast } from './actions.js';
 
 const [command, arg] = process.argv.slice(2);
 const print = (value: unknown) => process.stdout.write(`${JSON.stringify(value, null, 2)}\n`);
@@ -31,6 +33,17 @@ async function main() {
     const known = new Set([...request.replies.flatMap((r) => r.actions.map((a) => a.aid)), ...reply.actions.map((a) => a.aid)]);
     const existing = new Set(request.replies.flatMap((r) => r.actions.map((a) => a.aid)));
     for (const action of reply.actions) {
+      if (action.type === 'run') {
+        const tool = findTool(action.tool);
+        if (!tool) errors.push(`Action ${action.aid}: ${action.tool} is not in the catalogue.`);
+        else {
+          if (tool.mode !== action.mode) errors.push(`Action ${action.aid}: ${action.tool} is a ${tool.mode} tool, so mode must be "${tool.mode}".`);
+          const parsed = tool.parameters.safeParse(action.parameters);
+          if (!parsed.success) errors.push(`Action ${action.aid}: parameters for ${action.tool}: ${parsed.error.issues.map((i) => `${i.path.join('.') || '(root)'} ${i.message}`).join('; ')}.`);
+          if (!versionAtLeast(action.requiresVersion, tool.minVersion)) errors.push(`Action ${action.aid}: ${action.tool} needs requiresVersion ${tool.minVersion} or later.`);
+        }
+        if (action.targetMachine !== request.machine) warnings.push(`Action ${action.aid} targets ${action.targetMachine}, but the request came from ${request.machine}.`);
+      }
       if (existing.has(action.aid)) errors.push(`Action id ${action.aid} is already used on this request.`);
       if (action.dependsOn && !known.has(action.dependsOn)) errors.push(`Action ${action.aid} depends on unknown action ${action.dependsOn}.`);
       if (action.dependsOn && reply.actions.some((a) => a.aid === action.dependsOn)) warnings.push(`Action ${action.aid} depends on ${action.dependsOn} in the same reply; attach only the first action and add the next when its result returns.`);

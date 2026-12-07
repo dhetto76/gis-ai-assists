@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Activity, Bot, Check, ChevronLeft, CircleAlert, Clock3, CornerDownRight, Filter, Layers3, Map, MessageSquarePlus, Radio, RefreshCw, RotateCcw, Search, Send, ShieldCheck, Sparkles, X } from 'lucide-react';
 import { api } from './api';
-import type { Action, ActionRecord, Health, Pack, Reply, Request } from './types';
+import type { Action, ActionRecord, Health, Pack, Reply, Request, Tool } from './types';
 
 const stateMeta: Record<string, { label: string; tone: string }> = {
   'waiting-ai': { label: 'Waiting for AI', tone: 'violet' }, 'waiting-user': { label: 'Waiting for you', tone: 'amber' }, running: { label: 'Running', tone: 'blue' }, answered: { label: 'Answered', tone: 'green' }, closed: { label: 'Closed', tone: 'slate' },
@@ -52,7 +52,7 @@ export function App() {
           {machineFilter !== 'all' && <div className="filter-banner"><Filter size={14}/><span><b>Filtered</b> to machine {machineFilter} · showing {filtered.length} of {requests.length} requests</span><button onClick={() => setMachineFilter('all')}>Show all machines</button></div>}
           <div className="request-list">{loading ? <Empty text="Loading requests…"/> : filtered.length === 0 ? <Empty text="No requests match this view."/> : filtered.map((r) => <RequestRow key={r.uid} request={r} active={selected === r.uid} pack={packs.find((p) => p.id === r.pack)?.name || r.pack} onClick={() => setSelected(r.uid)}/>)}</div>
         </div>
-        {current ? <RequestDetail key={current.uid} request={current} pack={packs.find((p) => p.id === current.pack)} flash={flash?.requestUid === current.uid ? flash : undefined} onClose={() => setSelected(undefined)} notify={notify}/> : <div className="detail-empty"><Sparkles/><h2>Select a request</h2><p>Review its context, AI conclusion, and proposed actions.</p></div>}
+        {current ? <RequestDetail key={current.uid} request={current} pack={packs.find((p) => p.id === current.pack)} tools={packs.flatMap((p) => p.tools || [])} flash={flash?.requestUid === current.uid ? flash : undefined} onClose={() => setSelected(undefined)} notify={notify}/> : <div className="detail-empty"><Sparkles/><h2>Select a request</h2><p>Review its context, AI conclusion, and proposed actions.</p></div>}
       </section>
     </main>
     {creating && <NewRequest packs={packs} onClose={() => setCreating(false)} onCreated={() => { setCreating(false); void refresh(); }}/>} {toast && <div className="toast"><Check size={17}/>{toast}</div>}
@@ -64,7 +64,7 @@ function Empty({ text }: { text: string }) { return <div className="empty"><Spar
 function ScopeTag({ value }: { value?: string }) { return value ? <span className="scope-tag" title="Scope unit">{value}</span> : null; }
 function RequestRow({ request, active, pack, onClick }: { request: Request; active: boolean; pack: string; onClick: () => void }) { const meta = stateMeta[request.state] || stateMeta.closed; return <button className={`request-row ${active ? 'active' : ''}`} onClick={onClick}><div className="row-top"><span className="row-id"><code>{request.id}</code><ScopeTag value={scopeOf(request)}/></span><span className={`badge ${meta.tone}`}><i/>{meta.label}</span></div><h3>{request.question}</h3><div className="row-meta"><span>{pack}</span><i/><span>{request.machine}</span><i/><span>{relative(request.createdAt)}</span>{request.replies.length > 0 && <><i/><span>{request.replies.length} repl{request.replies.length === 1 ? 'y' : 'ies'}</span></>}</div><div className="waiting"><Clock3 size={14}/>{request.waitingReason}</div></button>; }
 
-function RequestDetail({ request, pack, flash, onClose, notify }: { request: Request; pack?: Pack; flash?: Flash; onClose: () => void; notify: (s: string) => void }) {
+function RequestDetail({ request, pack, tools, flash, onClose, notify }: { request: Request; pack?: Pack; tools: Tool[]; flash?: Flash; onClose: () => void; notify: (s: string) => void }) {
   const latest = request.replies.filter((r) => r.via !== 'person').at(-1); const [flashing, setFlashing] = useState<string>();
   const awaitingAi = request.state === 'waiting-ai' && request.replies.at(-1)?.via === 'person';
   const scrollToReply = useCallback((uid: string) => { requestAnimationFrame(() => { document.getElementById(`reply-${uid}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); setFlashing(uid); setTimeout(() => setFlashing(undefined), 1800); }); }, []);
@@ -77,7 +77,7 @@ function RequestDetail({ request, pack, flash, onClose, notify }: { request: Req
       <div className="timeline"><div className="timeline-item user"><div className="timeline-dot">{request.createdBy.slice(0,1)}</div><div className="message"><div className="message-meta"><b>{request.createdBy}</b><span>{formatDate(request.createdAt)}</span></div><p>{request.question}</p></div></div>
         {request.replies.map((reply) => reply.via === 'person'
           ? <div id={`reply-${reply.uid}`} className="timeline-item user" key={reply.uid}><div className="timeline-dot">{reply.by.slice(0,1)}</div><div className="message follow-up"><div className="message-meta"><b>{reply.by}</b><span>{formatDate(reply.at)} · follow-up</span></div><p>{reply.message || reply.sections.conclusion}</p></div></div>
-          : <div id={`reply-${reply.uid}`} className={`timeline-item ai ${flashing === reply.uid ? 'flash' : ''}`} key={reply.uid}><div className="timeline-dot"><Bot size={17}/></div><div className="message ai-message"><div className="message-meta"><b>AI Assist</b><span>{formatDate(reply.at)} · v{reply.version}{reply.format === 'legacy' ? ' · earlier format' : ''}</span></div><ReplyView reply={reply}/>{reply.actions.map((action) => <ActionCard key={action.aid} request={request} action={action} notify={notify}/>)}</div></div>)}
+          : <div id={`reply-${reply.uid}`} className={`timeline-item ai ${flashing === reply.uid ? 'flash' : ''}`} key={reply.uid}><div className="timeline-dot"><Bot size={17}/></div><div className="message ai-message"><div className="message-meta"><b>AI Assist</b><span>{formatDate(reply.at)} · v{reply.version}{reply.format === 'legacy' ? ' · earlier format' : ''}</span></div><ReplyView reply={reply}/>{reply.actions.map((action) => <ActionCard key={action.aid} request={request} action={action} tool={tools.find((t) => t.name === action.tool)} notify={notify}/>)}</div></div>)}
         {(!latest || awaitingAi) && <div className="thinking"><span className="thinking-orb"><Bot size={17}/></span><div><b>Waiting for AI host</b><p>{awaitingAi ? 'Your follow-up is queued. The AI will answer it on its next round.' : 'The request is queued safely. It will be picked up by push or the fallback sync.'}</p></div><span className="dots"><i/><i/><i/></span></div>}</div></div>
     {open && <FollowUp request={request} notify={notify}/>}
     <footer className="detail-footer"><span><ShieldCheck size={15}/> Append-only audit trail</span><span>Created {formatDate(request.createdAt)}</span></footer>
@@ -117,7 +117,7 @@ function ReplyView({ reply }: { reply: Reply }) {
   </div>;
 }
 
-function ActionCard({ request, action, notify }: { request: Request; action: Action; notify: (s: string) => void }) {
+function ActionCard({ request, action, tool, notify }: { request: Request; action: Action; tool?: Tool; notify: (s: string) => void }) {
   const records = request.actionRecords; const record = records.filter((r) => r.actionAid === action.aid).at(-1);
   const dep = action.dependsOn ? records.filter((r) => r.actionAid === action.dependsOn).at(-1) : undefined;
   const waitingOn = action.dependsOn && dep?.state !== 'done' ? `Waits for ${action.dependsOn}${dep ? ` (${dep.state})` : ' (not started)'}` : '';
@@ -129,20 +129,22 @@ function ActionCard({ request, action, notify }: { request: Request; action: Act
   const approve = async () => { if (!form) return; setBusy(true); setError(''); try { await api.approve(request.uid, action.aid, { workspace: form.workspace, version: form.version }, form.confirmation); setForm(undefined); notify('Action completed and result sent to AI'); } catch (e) { setError(e instanceof Error ? e.message : 'Could not run action'); } finally { setBusy(false); } };
   const reject = async () => { const reason = prompt('Why are you rejecting this action?') || ''; if (!reason) return; setBusy(true); try { await api.reject(request.uid, action.aid, reason); notify('Action rejected'); } catch (e) { setError(e instanceof Error ? e.message : 'Could not reject action'); } finally { setBusy(false); } };
   const verdict = request.evidence.filter((v) => v.actionAid === action.aid).at(-1);
-  const needsTarget = action.type === 'run';
+  const needsTarget = action.type === 'run' && (tool?.target ?? 'gis') === 'gis';
+  const fileGdb = !!form && /\.gdb[\\/]?$/i.test(form.workspace.trim()); const versionMissing = needsTarget && !!form && !form.version.trim() && !fileGdb;
   return <div className={`action-card ${action.mode}`}>
     <div className="action-head"><div className="action-icon"><Activity size={18}/></div><div><small>{action.aid} · PROPOSED {action.mode.toUpperCase()} ACTION</small><b>{action.type === 'run' ? action.tool : `Update to ${action.version}`}</b></div>{record && <span className={`record-state ${record.state}`}>{retry ? 'transient error' : record.state}</span>}</div>
     <p>{action.scope}</p>
+    {action.type === 'run' && <ActionParameters action={action} tool={tool}/>}
     <div className="action-meta"><span>Target <b>{action.targetMachine}</b></span><span>Requires <b>v{action.requiresVersion}</b></span>{action.dependsOn && <span>Depends on <b>{action.dependsOn}</b></span>}</div>
     {record && <RecordDetail record={record} scopeTag={scopeOf(request)}/>}
     {verdict && <div className={`verdict ${verdict.isEvidence ? 'ok' : 'bad'}`}><b>{verdict.isEvidence ? 'Usable as evidence' : 'Not evidence'}</b>{verdict.checks.map((c) => <span key={c.name} className={c.ok ? 'ok' : 'bad'} title={c.detail}>{c.ok ? '✓' : '✗'} {c.name}{c.ok ? '' : `: ${c.detail}`}</span>)}</div>}
     {canAct && waitingOn && <p className="waits"><Clock3 size={13}/> {waitingOn}. It cannot start until that action is Done.</p>}
     {canAct && !waitingOn && !form && <div className="action-buttons">{!retry && <button className="reject" disabled={busy} onClick={reject}><X size={16}/> Reject</button>}<button className="approve" disabled={busy} onClick={startApprove}>{retry ? <><RotateCcw size={16}/> Retry</> : <><Check size={16}/>{action.mode === 'write' ? 'Approve repair' : 'Approve & run'}</>}</button></div>}
     {canAct && !waitingOn && form && <div className="approve-form">
-      {needsTarget && <div className="form-grid"><label>Workspace<input value={form.workspace} onChange={(e) => setForm({ ...form, workspace: e.target.value })} placeholder="Connection / geodatabase" required/></label><label>Version<input value={form.version} onChange={(e) => setForm({ ...form, version: e.target.value })} placeholder="Your editing version" required/></label></div>}
+      {needsTarget && <div className="form-grid"><label>Workspace<input value={form.workspace} onChange={(e) => setForm({ ...form, workspace: e.target.value })} placeholder="Connection / geodatabase" required/></label><label>Version{fileGdb && <span> not needed for a file geodatabase</span>}<input value={form.version} onChange={(e) => setForm({ ...form, version: e.target.value })} placeholder={fileGdb ? 'File geodatabase: leave empty' : 'Your editing version'} required={!fileGdb}/></label></div>}
       {needsTarget && form.version && request.snapshot.version && form.version !== request.snapshot.version && <p className="form-warn"><CircleAlert size={13}/> The requester is on {String(request.snapshot.version)}; a run on another version will not count as evidence.</p>}
       {action.mode === 'write' && <label>Type REPAIR to approve a write<input value={form.confirmation} onChange={(e) => setForm({ ...form, confirmation: e.target.value })}/></label>}
-      <div className="action-buttons"><button className="reject" disabled={busy} onClick={() => setForm(undefined)}>Cancel</button><button className="approve" disabled={busy || (needsTarget && (!form.workspace.trim() || !form.version.trim())) || (action.mode === 'write' && form.confirmation !== 'REPAIR')} onClick={() => void approve()}><Check size={16}/>{busy ? 'Running…' : `Run on ${form.version || '…'}`}</button></div>
+      <div className="action-buttons"><button className="reject" disabled={busy} onClick={() => setForm(undefined)}>Cancel</button><button className="approve" disabled={busy || (needsTarget && (!form.workspace.trim() || versionMissing)) || (action.mode === 'write' && form.confirmation !== 'REPAIR')} onClick={() => void approve()}><Check size={16}/>{busy ? 'Running…' : !needsTarget ? `Run on ${action.targetMachine}` : `Run on ${form.version || (fileGdb ? 'file geodatabase' : '…')}`}</button></div>
     </div>}
     {error && <p className="form-error"><CircleAlert size={15}/>{error}</p>}
   </div>;
@@ -156,7 +158,18 @@ function RecordDetail({ record, scopeTag }: { record: ActionRecord; scopeTag?: s
     {record.approval && <span>{record.approval === 'auto' ? 'Auto-approved' : 'Approved by hand'}</span>}
     {record.loadedCounts && <span className="counts">Loaded {Object.entries(record.loadedCounts).map(([e, n]) => <b key={e} className={n === 0 ? 'zero' : ''}>{e} {n}</b>)}</span>}
     {record.note && <p>{record.note}</p>}
+    {record.result?.data !== undefined && <details className="run-result"><summary>Result sent to AI</summary><pre>{JSON.stringify(record.result.data, null, 2)}</pre></details>}
   </div>;
+}
+
+/** What an action will do, shown in full before anyone approves it. A script is shown as code. */
+function ActionParameters({ action, tool }: { action: Action; tool?: Tool }) {
+  const { script, ...rest } = (action.parameters || {}) as Record<string, unknown>;
+  return <details className="action-params" open={action.mode === 'write'}>
+    <summary>{tool?.label || action.tool} · {action.mode === 'write' ? 'review exactly what will change' : 'parameters'}</summary>
+    {Object.keys(rest).length > 0 && <pre>{JSON.stringify(rest, null, 2)}</pre>}
+    {typeof script === 'string' && <><small>Script (runs with ArcGIS Pro's Python on {action.targetMachine})</small><pre className="script">{script}</pre></>}
+  </details>;
 }
 
 function KeyValue({ label, value }: { label: string; value: string }) { return <div className="key-value"><small>{label}</small><span>{value}</span></div>; }
