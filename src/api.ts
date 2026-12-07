@@ -1,4 +1,4 @@
-import type { Health, Pack, Request } from './types';
+import type { AllowedFolders, Health, Pack, Request } from './types';
 const json = async <T,>(url: string, init?: RequestInit): Promise<T> => { const response = await fetch(url, { ...init, headers: { 'Content-Type': 'application/json', ...init?.headers } }); const body = await response.json(); if (!response.ok) throw new Error(body.error || body.note || 'Request failed'); return body; };
 export const api = {
   requests: () => json<Request[]>('/api/requests'), packs: () => json<Pack[]>('/api/packs'), health: () => json<Health>('/api/health'),
@@ -6,5 +6,8 @@ export const api = {
   approve: (uid: string, aid: string, target: { workspace: string; version: string }, confirmation = '') => json(`/api/requests/${uid}/actions/${aid}/approve`, { method: 'POST', body: JSON.stringify({ ...target, confirmation }) }),
   followUp: (uid: string, text: string) => json(`/api/requests/${uid}/messages`, { method: 'POST', body: JSON.stringify({ text }) }),
   install: (version: string, confirmation: string) => json<{ from: string; to: string }>('/api/update', { method: 'POST', body: JSON.stringify({ version, confirmation }) }),
+  allowedFolders: () => json<AllowedFolders>('/api/allowed-folders'),
+  allowFolder: (path: string, confirmation: string) => json<AllowedFolders>('/api/allowed-folders', { method: 'POST', body: JSON.stringify({ path, confirmation }) }),
+  removeFolder: (path: string) => json<AllowedFolders>('/api/allowed-folders/remove', { method: 'POST', body: JSON.stringify({ path }) }),
   reject: (uid: string, aid: string, reason: string) => json(`/api/requests/${uid}/actions/${aid}/reject`, { method: 'POST', body: JSON.stringify({ reason }) }),
 };

@@ -50,10 +50,12 @@ npm run cli -- reply reply.json   # validate and append a sectioned reply
 
 The AI never touches a GIS machine itself. It proposes actions, and they run on the requester's machine once approved. Their results (`actionRecords[].result.data`) sync back for the AI's next round.
 
-On each GIS machine, set in `.env` and restart the app:
+**Allowed folders.** File and GIS actions may touch only this machine's allowed folders. A person at the machine chooses them in the app: sidebar → **Allowed folders**, pick a drive (`C:\`, `D:\`…) or type a full folder path, type ALLOW. Removing one is a click. Changes apply without a restart. The list is saved in `allowed-folders.local` in the app folder (git-ignored, never synced; `GIS_AI_ALLOWED_FOLDERS_FILE` moves it). It can be changed only from the app on that machine itself (a request from another computer or another web site is refused), never by an action, reply or update, and the file tools refuse that file. An empty list refuses every file action.
+
+Folders can also be set in `.env` (shown read-only in the panel and added to the list):
 
 ```ini
-GIS_AI_ALLOWED_FOLDERS=D:\GISData;C:\Projects   # the only folders file and GIS actions may touch
+GIS_AI_ALLOWED_FOLDERS=D:\GISData;C:\Projects   # always allowed on this machine, in addition to the app's list (restart to change)
 GIS_AI_AUTO_APPROVE=true                        # optional: let reads run without a click
 GIS_AI_AUTO_APPROVE_TOOLS=qc.inspect,qc.recheck,gp.describe,migration.validate,migration.reconcile,fs.list,fs.read,gis.query
 ```

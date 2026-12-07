@@ -15,6 +15,7 @@ import { syncData } from './git-sync.js';
 import { ReplySchema, RequestSchema, type Action } from './model.js';
 import { installRelease, restartApp } from './self-update.js';
 import { versionAtLeast } from './actions.js';
+import { allowedFolders, isLocalUi, localDrives } from './allowed-folders.js';
 
 const app = express(); const clients = new Set<express.Response>();
 app.use(cors()); app.use(express.json({ limit: '2mb' }));
@@ -51,6 +52,22 @@ app.post('/api/update', asyncRoute(async (req, res) => {
   const version = String(req.body.version || ''); const release = (await store.releases()).find((r) => r.version === version);
   if (!release) return res.status(404).json({ error: `Release ${version} is not known on this machine yet.` });
   const done = await installRelease(version); res.json(done); restartAfterUpdate(version);
+}));
+/**
+ * This machine's allowed folders. Anyone may look; only a person in this machine's own app may change them
+ * (adding needs ALLOW typed). No action, reply, request thread or update goes through these routes.
+ */
+const foldersView = async (req: express.Request) => ({ ...allowedFolders.state(), drives: await localDrives(), canEdit: isLocalUi(req), machine: config.machine });
+const localOnly = (req: express.Request, res: express.Response) => { if (isLocalUi(req)) return true; res.status(403).json({ error: `Allowed folders can be changed only in the app on ${config.machine} itself (http://localhost:${config.port}).` }); return false; };
+app.get('/api/allowed-folders', asyncRoute(async (req, res) => res.json(await foldersView(req))));
+app.post('/api/allowed-folders', asyncRoute(async (req, res) => {
+  if (!localOnly(req, res)) return;
+  if (req.body.confirmation !== 'ALLOW') return res.status(400).json({ error: 'Type ALLOW to let approved actions use this folder.' });
+  await allowedFolders.add(String(req.body.path || ''), config.user); console.log(`Allowed folders: ${config.user} added ${req.body.path}.`); res.json(await foldersView(req));
+}));
+app.post('/api/allowed-folders/remove', asyncRoute(async (req, res) => {
+  if (!localOnly(req, res)) return;
+  await allowedFolders.remove(String(req.body.path || ''), config.user); console.log(`Allowed folders: ${config.user} removed ${req.body.path}.`); res.json(await foldersView(req));
 }));
 app.get('/api/packs', (_req, res) => res.json(packs.map((p) => ({ ...p, tools: p.tools.map(({ parameters: _parameters, requiredEntities: _required, ...tool }) => tool) }))));
 app.get('/api/requests', asyncRoute(async (_req, res) => res.json(await store.view())));

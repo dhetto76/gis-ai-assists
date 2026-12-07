@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { config } from './config.js';
 import { assertScopeLoaded, EmptyScopeError, requiredEntities } from './actions.js';
 import { allowedPath, listFolder, readTextFile, writeTextFile } from './files.js';
+import { currentAllowedFolders } from './allowed-folders.js';
 import { killTree } from './host-command.js';
 import { scrubSecrets } from './security.js';
 import { installRelease } from './self-update.js';
@@ -69,9 +70,10 @@ export class MockArcGisAdapter implements GisAdapter {
   }
 }
 
-/** fs.list / fs.read / fs.write on this machine's allowed folders. */
+/** fs.list / fs.read / fs.write on this machine's allowed folders (read at each run, so a change in the app applies at once). */
 export class FilesAdapter {
-  constructor(private roots = config.allowedFolders) {}
+  constructor(private fixedRoots?: string[]) {}
+  private get roots() { return this.fixedRoots ?? currentAllowedFolders(); }
   async run(action: Action & { type: 'run' }, target: ExecTarget, scopeTag?: string): Promise<RunResult> {
     const p = action.parameters as Record<string, unknown>;
     const { runTag, runDir } = await newRun();
@@ -127,7 +129,8 @@ const datasetParams: Record<string, string[]> = { 'gis.query': ['dataset'], 'gis
 
 /** gis.* tools: run by server/arcpy/sidecar.py with ArcGIS Pro's Python. */
 export class ArcpyAdapter {
-  constructor(private python = config.arcpy.python, private roots = config.allowedFolders, private timeout = config.arcpy.timeout) {}
+  constructor(private python = config.arcpy.python, private fixedRoots?: string[], private timeout = config.arcpy.timeout) {}
+  private get roots() { return this.fixedRoots ?? currentAllowedFolders(); }
   /** Full path of every dataset the action names; each must be inside the workspace's allowed folders. */
   async paths(action: Action & { type: 'run' }, workspace: string) {
     const p = action.parameters as Record<string, unknown>;

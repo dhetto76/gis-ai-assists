@@ -8,4 +8,5 @@ export type Request = { id: string; uid: string; pack: string; source: string; q
 export type Tool = { name: string; label: string; pack: string; mode: 'read' | 'write'; minVersion: string; target?: 'gis' | 'files' | 'local' };
 export type Pack = { id: string; name: string; description: string; standingRules: string[]; tools: Tool[] };
 export type Release = { version: string; tag: string; commit: string; summary: string; notes: string; requestId?: string; at: string };
-export type Health = { version: string; machine: string; user: string; relay: string; autoApprove: { enabled: boolean; tools: string[] }; release?: Release };
+export type AllowedFolders = { env: string[]; local: string[]; effective: string[]; drives: string[]; canEdit: boolean; machine: string; file: string };
+export type Health ={ version: string; machine: string; user: string; relay: string; autoApprove: { enabled: boolean; tools: string[] }; release?: Release };

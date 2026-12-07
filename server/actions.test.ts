@@ -9,8 +9,8 @@ const run = (aid: string, extra: Partial<Action> = {}): Action => ({ aid, type: 
 
 describe('action safety', () => {
   it('compares semantic versions', () => { expect(versionAtLeast('1.2.0', '1.1.9')).toBe(true); expect(versionAtLeast('1.0.0', '1.0.1')).toBe(false); });
-  it('rejects tools outside the catalogue', () => { expect(() => validateAction({ aid: 'A1', type: 'run', tool: 'shell.exec', parameters: {}, scope: 'test', targetMachine: 'GIS-01', requiresVersion: '0.1.0', mode: 'read' })).toThrow(/catalogue/); });
-  it('rejects production writes', () => { expect(() => validateAction({ aid: 'A2', type: 'run', tool: 'qc.repair', parameters: { dataset: 'mains', repairId: 'R1', version: 'SDE.DEFAULT' }, scope: 'SDE.DEFAULT', targetMachine: 'GIS-01', requiresVersion: '0.1.0', mode: 'write' })).toThrow(/blocked/); });
+  it('rejects tools outside the catalogue', () => { expect(() => validateAction({ aid: 'A1', type: 'run', tool: 'shell.exec', parameters: {}, scope: 'test', targetMachine: 'GIS-01', requiresVersion: '0.1.0', mode: 'read' }, 'GIS-01')).toThrow(/catalogue/); });
+  it('rejects production writes', () => { expect(() => validateAction({ aid: 'A2', type: 'run', tool: 'qc.repair', parameters: { dataset: 'mains', repairId: 'R1', version: 'SDE.DEFAULT' }, scope: 'SDE.DEFAULT', targetMachine: 'GIS-01', requiresVersion: '0.1.0', mode: 'write' }, 'GIS-01')).toThrow(/blocked/); });
 });
 
 describe('explicit workspace', () => {

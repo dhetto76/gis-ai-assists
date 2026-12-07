@@ -2,6 +2,7 @@ import { appendFile, copyFile, mkdir, open, readdir, realpath, stat, writeFile }
 import path from 'node:path';
 import { config } from './config.js';
 import { scrubSecrets } from './security.js';
+import { currentAllowedFolders } from './allowed-folders.js';
 
 /** Raised when a path is outside this machine's allowed folders, or is a file that is never read. */
 export class PathNotAllowedError extends Error { constructor(message: string) { super(message); this.name = 'PathNotAllowedError'; } }
@@ -23,15 +24,17 @@ async function realTarget(target: string) {
 }
 
 /**
- * Resolves `input` and checks it is inside one of `roots` (this machine's GIS_AI_ALLOWED_FOLDERS).
- * `credentials`: false refuses connection, key and .env files. Returns the absolute path.
+ * Resolves `input` and checks it is inside one of `roots` (this machine's allowed folders: GIS_AI_ALLOWED_FOLDERS plus
+ * the app's "Allowed folders" panel). `credentials`: false refuses connection, key and .env files. Returns the absolute path.
  */
-export async function allowedPath(input: string, roots = config.allowedFolders, { credentials = false } = {}): Promise<string> {
-  if (!roots.length) throw new PathNotAllowedError(`No folders are allowed on ${config.machine}. Set GIS_AI_ALLOWED_FOLDERS in its .env (folders separated by ;) and restart the app.`);
+export async function allowedPath(input: string, roots = currentAllowedFolders(), { credentials = false } = {}): Promise<string> {
+  if (!roots.length) throw new PathNotAllowedError(`No folders are allowed on ${config.machine}. A person at that machine adds them in the app's "Allowed folders" panel (or GIS_AI_ALLOWED_FOLDERS in its .env).`);
   if (!path.isAbsolute(input)) throw new PathNotAllowedError(`Use a full path, e.g. ${roots[0]}\\…; got "${input}".`);
   const resolved = await realTarget(path.resolve(input));
   const realRoots = await Promise.all(roots.map((r) => realTarget(path.resolve(r))));
   if (!realRoots.some((root) => sameOrInside(resolved, root))) throw new PathNotAllowedError(`${input} is outside the allowed folders on ${config.machine} (${roots.join('; ')}).`);
+  // The allowed-folders list itself (and its temporary copy) is changed only in the app, never by an action.
+  if (resolved.toLowerCase().startsWith((await realTarget(path.resolve(config.allowedFoldersFile))).toLowerCase())) throw new PathNotAllowedError(`${path.basename(resolved)} holds this machine's allowed folders; it is changed only in the app's "Allowed folders" panel.`);
   if (!credentials && resolved.split(/[\\/]/).some((part) => NEVER_TOUCH.some((p) => p.test(part)))) throw new PathNotAllowedError(`${path.basename(resolved)} may hold credentials or keys, so it is never read or written.`);
   return resolved;
 }
@@ -39,7 +42,7 @@ export async function allowedPath(input: string, roots = config.allowedFolders, 
 type Entry = { path: string; type: 'file' | 'folder'; size?: number; modified?: string };
 const MAX_ENTRIES = 500;
 
-export async function listFolder(input: string, depth = 1, roots = config.allowedFolders) {
+export async function listFolder(input: string, depth = 1, roots = currentAllowedFolders()) {
   const root = await allowedPath(input, roots, { credentials: true });
   const info = await stat(root).catch(() => undefined);
   if (!info) throw new Error(`${input} does not exist.`); if (!info.isDirectory()) throw new Error(`${input} is a file, not a folder. Use fs.read.`);
@@ -59,7 +62,7 @@ export async function listFolder(input: string, depth = 1, roots = config.allowe
   return { folder: root, depth, entries, truncated, ...(truncated ? { note: `Only the first ${MAX_ENTRIES} entries are listed. List a subfolder or use a smaller depth.` } : {}) };
 }
 
-export async function readTextFile(input: string, maxBytes = 32_000, roots = config.allowedFolders) {
+export async function readTextFile(input: string, maxBytes = 32_000, roots = currentAllowedFolders()) {
   const file = await allowedPath(input, roots);
   const info = await stat(file).catch(() => undefined);
   if (!info) throw new Error(`${input} does not exist.`); if (info.isDirectory()) throw new Error(`${input} is a folder. Use fs.list.`);
@@ -74,7 +77,7 @@ export async function readTextFile(input: string, maxBytes = 32_000, roots = con
 }
 
 /** Writes a text file. An overwrite or append first copies the original into `backupDir`. */
-export async function writeTextFile(input: string, content: string, mode: 'create' | 'overwrite' | 'append', backupDir: string, roots = config.allowedFolders) {
+export async function writeTextFile(input: string, content: string, mode: 'create' | 'overwrite' | 'append', backupDir: string, roots = currentAllowedFolders()) {
   const file = await allowedPath(input, roots);
   const existing = await stat(file).catch(() => undefined);
   if (existing?.isDirectory()) throw new Error(`${input} is a folder.`);
