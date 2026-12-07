@@ -14,5 +14,7 @@ export const api = {
   removeFolder: (path: string) => json<AllowedFolders>('/api/allowed-folders/remove', { method: 'POST', body: JSON.stringify({ path }) }),
   autoApprove: () => json<AutoApprove>('/api/auto-approve'),
   setAutoApprove: (enabled: boolean, tools: string[]) => json<AutoApprove>('/api/auto-approve', { method: 'POST', body: JSON.stringify({ enabled, tools }) }),
+  /** Close, reopen, archive or restore a request (see server/index.ts). */
+  setStatus: (uid: string, verb: 'close' | 'reopen' | 'archive' | 'restore', note = '') => json<Request>(`/api/requests/${uid}/${verb}`, { method: 'POST', body: JSON.stringify({ note }) }),
   reject: (uid: string, aid: string, reason: string) => json(`/api/requests/${uid}/actions/${aid}/reject`, { method: 'POST', body: JSON.stringify({ reason }) }),
 };

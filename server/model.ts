@@ -91,6 +91,18 @@ export const ActionRecordSchema = z.object({
 });
 export type ActionRecord = z.infer<typeof ActionRecordSchema>;
 
+/**
+ * A person closed, reopened, archived or restored a request. Append-only like everything else: the latest change of
+ * each pair wins. A closed request takes no follow-ups and no action approvals, and the AI does not answer it. An
+ * archived request is also closed and is hidden from the normal list (shown under "Archived").
+ */
+export const StatusChange = z.enum(['closed', 'reopened', 'archived', 'restored']);
+export const RequestStatusSchema = z.object({
+  uid: z.string().uuid(), requestUid: z.string().uuid(), change: StatusChange, note: z.string().max(2000).default(''),
+  by: z.string(), at: z.string().datetime(), machine: z.string(), toolVersion: z.string(),
+});
+export type RequestStatus = z.infer<typeof RequestStatusSchema>;
+
 /** A run published to the shared store. Only the producing machine may publish it. */
 export const RunRecordSchema = z.object({
   uid: z.string().uuid(), runTag: z.string(), producedBy: z.string(), publishedBy: z.string(), requestUid: z.string().uuid().optional(), actionAid: z.string().optional(),

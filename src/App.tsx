@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Activity, Bot, Check, ChevronLeft, CircleAlert, Clock3, CornerDownRight, Filter, FolderOpen, HardDrive, Layers3, Map, MessageSquarePlus, Radio, RefreshCw, RotateCcw, Search, Send, Settings, ShieldCheck, Sparkles, X } from 'lucide-react';
+import { Activity, Archive, ArchiveRestore, Bot, Check, ChevronLeft, CircleAlert, CircleCheck, Clock3, CornerDownRight, Filter, FolderOpen, HardDrive, Layers3, LockOpen, Map, MessageSquarePlus, Radio, RefreshCw, RotateCcw, Search, Send, Settings, ShieldCheck, Sparkles, X } from 'lucide-react';
 import { api } from './api';
 import type { Action, ActionRecord, AllowedFolders, Health, Pack, Release, Reply, Request, Tool } from './types';
 import { AttachButton, MAX_PICTURES, PictureTray, SentPictures, usePictures } from './pictures';
@@ -40,7 +40,8 @@ export function App() {
     // The host's status ages (idle → offline) without any event, so look again now and then.
     const tick = setInterval(() => void api.health().then(setHealth).catch(() => undefined), 60_000); return () => { clearInterval(tick); events.close(); }; }, [refresh, notify]);
   const machines = useMemo(() => [...new Set(requests.map((r) => r.machine))].sort(), [requests]);
-  const matches = useCallback((r: Request, q = query, s = stateFilter, m = machineFilter) => (s === 'all' || r.state === s) && (m === 'all' || r.machine === m) && `${r.id} ${r.question} ${r.pack} ${scopeOf(r) || ''}`.toLowerCase().includes(q.toLowerCase()), [query, stateFilter, machineFilter]);
+  /** Archived requests show only under the "Archived" filter; every other view leaves them out. */
+  const matches = useCallback((r: Request, q = query, s = stateFilter, m = machineFilter) => (s === 'archived' ? !!r.archived : !r.archived && (s === 'all' || r.state === s)) &&(m === 'all' || r.machine === m) && `${r.id} ${r.question} ${r.pack} ${scopeOf(r) || ''}`.toLowerCase().includes(q.toLowerCase()), [query, stateFilter, machineFilter]);
   const filtered = useMemo(() => requests.filter((r) => matches(r)), [requests, matches]);
   const current = requests.find((r) => r.uid === selected);
   const counts = { ai: requests.filter((r) => r.state === 'waiting-ai').length, you: requests.filter((r) => r.state === 'waiting-user').length, running: requests.filter((r) => r.state === 'running').length };
@@ -56,7 +57,7 @@ export function App() {
     <aside className="sidebar">
       <div className="brand"><div className="brandmark"><Map size={20}/></div><div><strong>GIS AI</strong><span>ASSIST</span></div></div>
       <button className="new-button" onClick={() => setCreating(true)}><MessageSquarePlus size={18}/> New request <kbd>N</kbd></button>
-      <nav><p>Workspace</p><button className="nav-active"><Layers3 size={18}/> Requests <b>{requests.length}</b></button></nav>
+      <nav><p>Workspace</p><button className="nav-active"><Layers3 size={18}/> Requests <b>{requests.filter((r) => !r.archived).length}</b></button></nav>
       <div className="sidebar-status"><div><span className="pulse"/><strong>AI Host</strong><small>{health.relay !== 'connected' ? 'Periodic sync fallback (relay off)' : ({ idle: 'Online, ready', answering: 'Answering now', building: 'Building a new version', offline: `Offline since ${clock(health.host?.since)}`, unknown: 'Waiting for its first signal' } as const)[health.host?.state ?? 'unknown']}</small></div><Radio size={17}/></div>
       <button className="identity" onClick={() => setSettings(health.release && health.allowedFolders !== 0 ? 'updates' : 'folders')} title="Settings for this machine (allowed folders, …)"><div className="avatar">{health.machine.slice(0,2)}</div><div><strong>{health.machine}</strong><small>GIS machine · v{health.version}{health.autoApprove.enabled ? ' · auto-approve on' : ''}</small></div><span className="identity-gear"><Settings size={16}/>{(health.allowedFolders === 0 || health.release) && <i className="attention" title={[health.release && `Version ${health.release.version} is available`, health.allowedFolders === 0 && 'No folders allowed yet: file actions are refused'].filter(Boolean).join(' · ')}/>}</span></button>
     </aside>
@@ -70,7 +71,7 @@ export function App() {
       <section className="workspace">
         <div className={`list-panel ${current ? 'has-detail' : ''}`}>
           <div className="toolbar"><div className="search"><Search size={17}/><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search requests…"/></div>
-            <select value={stateFilter} onChange={(e) => setStateFilter(e.target.value)}><option value="all">All states</option><option value="waiting-ai">Waiting for AI</option><option value="waiting-user">Waiting for you</option><option value="running">Running</option></select>
+            <select value={stateFilter} onChange={(e) => setStateFilter(e.target.value)}><option value="all">All states</option><option value="waiting-ai">Waiting for AI</option><option value="waiting-user">Waiting for you</option><option value="running">Running</option><option value="closed">Closed</option><option value="archived">Archived ({requests.filter((r) => r.archived).length})</option></select>
             <select value={machineFilter} onChange={(e) => setMachineFilter(e.target.value)} title="Machine"><option value="all">All machines</option>{machines.map((m) => <option key={m} value={m}>{m}</option>)}</select></div>
           {machineFilter !== 'all' && <div className="filter-banner"><Filter size={14}/><span><b>Filtered</b> to machine {machineFilter} · showing {filtered.length} of {requests.length} requests</span><button onClick={() => setMachineFilter('all')}>Show all machines</button></div>}
           <div className="request-list">{loading ? <Empty text="Loading requests…"/> : filtered.length === 0 ? <Empty text="No requests match this view."/> : filtered.map((r) => <RequestRow key={r.uid} request={r} active={selected === r.uid} pack={packs.find((p) => p.id === r.pack)?.name || r.pack} onClick={() => setSelected(r.uid)}/>)}</div>
@@ -95,16 +96,48 @@ function RequestDetail({ request, pack, tools, flash, onClose, notify, here }: {
   const open = request.state !== 'closed';
   return <article className="detail">
     <div className="detail-head"><button className="back" onClick={onClose}><ChevronLeft size={18}/></button><div><div className="eyebrow"><code>{request.id}</code><ScopeTag value={scopeOf(request)}/><span>·</span><span>{pack?.name}</span></div><h2>{request.question}</h2></div>
-      <div className="head-side"><span className={`badge ${stateMeta[request.state]?.tone}`}><i/>{stateMeta[request.state]?.label}</span>{open && latest && <button className="last-reply" onClick={() => scrollToReply(latest.uid)}><CornerDownRight size={13}/> Last reply</button>}</div></div>
+      <div className="head-side"><span className={`badge ${stateMeta[request.state]?.tone}`}><i/>{request.archived ? 'Archived' : stateMeta[request.state]?.label}</span>{open && latest && <button className="last-reply" onClick={() => scrollToReply(latest.uid)}><CornerDownRight size={13}/> Last reply</button>}</div></div>
+    <RequestControls request={request} notify={notify}/>
     <div className="detail-scroll"><section className="context-card"><div className="section-title"><Layers3 size={17}/><h3>Captured context</h3><span>{request.source.replace('-', ' ')}</span></div><div className="context-grid"><KeyValue label="Workspace" value={String(request.snapshot.workspace || 'Not supplied')}/><KeyValue label="Version" value={String(request.snapshot.version || 'Not supplied')}/><KeyValue label="Dataset" value={String(request.snapshot.dataset || 'General request')}/><KeyValue label="Requested by" value={`${request.createdBy} · ${request.machine}`}/></div></section>
       <div className="timeline"><div className="timeline-item user"><div className="timeline-dot">{request.createdBy.slice(0,1)}</div><div className="message"><div className="message-meta"><b>{request.createdBy}</b><span>{formatDate(request.createdAt)}</span></div><p>{request.question}</p><SentPictures names={request.screenshots}/></div></div>
         {request.replies.map((reply) => reply.via === 'person'
           ? <div id={`reply-${reply.uid}`} className="timeline-item user" key={reply.uid}><div className="timeline-dot">{reply.by.slice(0,1)}</div><div className="message follow-up"><div className="message-meta"><b>{reply.by}</b><span>{formatDate(reply.at)} · follow-up</span></div>{(reply.message || !reply.screenshots?.length) && <p>{reply.message || reply.sections.conclusion}</p>}<SentPictures names={reply.screenshots}/></div></div>
           : <div id={`reply-${reply.uid}`} className={`timeline-item ai ${flashing === reply.uid ? 'flash' : ''}`} key={reply.uid}><div className="timeline-dot"><Bot size={17}/></div><div className="message ai-message"><div className="message-meta"><b>AI Assist</b><span>{formatDate(reply.at)} · v{reply.version}{reply.format === 'legacy' ? ' · earlier format' : ''}</span></div><ReplyView reply={reply}/>{reply.actions.map((action) => <ActionCard key={action.aid} request={request} action={action} tool={tools.find((t) => t.name === action.tool)} notify={notify} here={here}/>)}</div></div>)}
-        {(!latest || awaitingAi) && <div className="thinking"><span className="thinking-orb"><Bot size={17}/></span><div><b>{hostLine(here.host).title}</b><p>{hostLine(here.host).detail}</p></div><span className="dots"><i/><i/><i/></span></div>}</div></div>
+        {open && (!latest || awaitingAi) && <div className="thinking"><span className="thinking-orb"><Bot size={17}/></span><div><b>{hostLine(here.host).title}</b><p>{hostLine(here.host).detail}</p></div><span className="dots"><i/><i/><i/></span></div>}</div></div>
     {open && <FollowUp request={request} notify={notify}/>}
     <footer className="detail-footer"><span><ShieldCheck size={15}/> Append-only audit trail</span><span>Created {formatDate(request.createdAt)}</span></footer>
   </article>;
+}
+
+/**
+ * Close / Reopen and Archive / Restore, under the request title. Closing asks for an optional note; archiving asks
+ * to confirm. Nothing is deleted: each change is recorded, so the thread stays readable and can be brought back.
+ */
+function RequestControls({ request, notify }: { request: Request; notify: (s: string) => void }) {
+  const [closing, setClosing] = useState(false); const [note, setNote] = useState(''); const [busy, setBusy] = useState(false); const [error, setError] = useState('');
+  const run = async (verb: 'close' | 'reopen' | 'archive' | 'restore', done: string, text = '') => {
+    setBusy(true); setError('');
+    try { await api.setStatus(request.uid, verb, text); setClosing(false); setNote(''); notify(done); }
+    catch (e) { setError(e instanceof Error ? e.message : 'Could not change the request'); } finally { setBusy(false); }
+  };
+  const archive = () => { if (confirm(`Archive ${request.id}? It is closed (the AI stops on it) and moves to the "Archived" list. You can restore it from there.`)) void run('archive', `${request.id} archived`); };
+  const when = (iso?: string) => iso ? formatDate(iso) : '';
+  return <div className={`request-controls${request.closed ? ' is-closed' : ''}`}>
+    {request.closed && <p className="closed-note"><CircleCheck size={15}/><span><b>{request.archived ? `Archived ${when(request.archivedAt)}` : `Closed by ${request.closedBy || 'user'} ${when(request.closedAt)}`}</b>{request.closeNote && <> · {request.closeNote}</>}<small>{request.archived ? 'Restore it to put it back in the list as it was before.' : 'No follow-ups or approvals. Reopen to continue the thread.'}</small></span></p>}
+    {!closing && <div className="control-buttons">
+      {!request.closed && <button type="button" disabled={busy} onClick={() => setClosing(true)}><CircleCheck size={14}/> Close request</button>}
+      {request.closed && !request.archived && <button type="button" disabled={busy} onClick={() => void run('reopen', `${request.id} reopened`)}><LockOpen size={14}/> Reopen</button>}
+      {!request.archived ? <button type="button" disabled={busy} onClick={archive}><Archive size={14}/> Archive</button>
+        : <button type="button" disabled={busy} onClick={() => void run('restore', `${request.id} restored`)}><ArchiveRestore size={14}/> Restore</button>}
+    </div>}
+    {closing && <div className="close-form">
+      <input autoFocus value={note} maxLength={2000} disabled={busy} onChange={(e) => setNote(e.target.value)} placeholder="Why is it done? (optional, e.g. fixed in v2 / no longer needed)"
+        onKeyDown={(e) => { if (e.key === 'Enter') void run('close', `${request.id} closed`, note.trim()); if (e.key === 'Escape') setClosing(false); }}/>
+      <button type="button" className="reject" disabled={busy} onClick={() => setClosing(false)}>Cancel</button>
+      <button type="button" className="approve" disabled={busy} onClick={() => void run('close', `${request.id} closed`, note.trim())}><Check size={14}/>{busy ? 'Closing…' : 'Close request'}</button>
+    </div>}
+    {error && <p className="form-error"><CircleAlert size={14}/>{error}</p>}
+  </div>;
 }
 
 /** Reply box under the thread: a follow-up goes into the thread and the request goes back to the AI. */
@@ -147,7 +180,7 @@ function ActionCard({ request, action, tool, notify, here }: { request: Request;
   const records = request.actionRecords; const record = records.filter((r) => r.actionAid === action.aid).at(-1);
   const dep = action.dependsOn ? records.filter((r) => r.actionAid === action.dependsOn).at(-1) : undefined;
   const waitingOn = action.dependsOn && dep?.state !== 'done' ? `Waits for ${action.dependsOn}${dep ? ` (${dep.state})` : ' (not started)'}` : '';
-  const retry = record?.state === 'failed' && record.transient; const canAct = !record || retry;
+  const retry = record?.state === 'failed' && record.transient; const canAct = !request.closed && (!record || retry);
   const lastTarget = [...records].reverse().find((r) => r.workspace && r.version && r.workspace !== '-');
   const [form, setForm] = useState<{ workspace: string; version: string; confirmation: string }>();
   const [busy, setBusy] = useState(false); const [error, setError] = useState('');

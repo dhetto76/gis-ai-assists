@@ -83,6 +83,8 @@ GIS_AI_AUTO_APPROVE_TOOLS=qc.inspect,qc.recheck,gp.describe,migration.validate,m
 
 Auto-approve can also be turned on or off in the app: **Settings › Auto-approve** (click the machine name at the bottom of the sidebar). Pick which read-only tools it covers there; write tools are never offered. The choice is saved in `auto-approve.local` (`GIS_AI_AUTO_APPROVE_FILE`, git-ignored, never synced), applies at once, and wins over the two `.env` values above. Like allowed folders, only the app on that machine itself (localhost) can change it.
 
+**Closing and archiving.** Under each request's title: **Close request** (optional note) stops the thread. No follow-ups or approvals are accepted, and the AI leaves it alone. **Reopen** brings it back. **Archive** closes it and hides it from the list; it is under **Archived** in the state filter, and **Restore** puts it back as it was. Nothing is deleted: each change is a record in `data/status/`, synced like the rest.
+
 | Tools | What they do | Safeguards |
 |---|---|---|
 | `fs.list`, `fs.read` | List folders, read text files | Allowed folders only; `.env`, `.sde`, key files never read; secrets redacted |

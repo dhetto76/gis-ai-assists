@@ -12,7 +12,7 @@ import { adapter } from './adapter.js';
 import { autoApproveSweep, cancelDependents, executeAction } from './runner.js';
 import { publishRuns } from './runs.js';
 import { syncData } from './git-sync.js';
-import { ReplySchema, RequestSchema, type Action, type Release } from './model.js';
+import { ReplySchema, RequestSchema, RequestStatusSchema, type Action, type Release } from './model.js';
 import { installRelease, latestTagRelease, restartApp } from './self-update.js';
 import { versionAtLeast } from './actions.js';
 import { allowedFolders, isLocalUi, localDrives } from './allowed-folders.js';
@@ -147,10 +147,23 @@ app.post('/api/requests', asyncRoute(async (req, res) => {
   await store.append('requests', record); const relay = await publish('ai-request'); emit(); res.status(201).json({ record, relay });
 }));
 
-app.post('/api/requests/:uid/close', asyncRoute(async (req, res) => {
-  const requests = await store.requests(); const original = requests.find((r) => r.uid === req.params.uid); if (!original) return res.status(404).json({ error: 'Request not found' });
-  const closed = { ...original, uid: randomUUID(), state: 'closed' as const, question: `[Closure for ${original.id}] ${String(req.body.note || 'Closed by user')}`, createdAt: new Date().toISOString() };
-  await store.append('requests', closed); emit(); res.json(closed);
+/**
+ * Close, reopen, archive or restore a request. A closed request takes no follow-ups or approvals and the AI leaves it
+ * alone; reopening sends it back to where it was. Archiving also closes it and hides it from the normal list.
+ * Nothing is deleted: each change is a record in data/status, so every machine sees it and the history stays.
+ */
+const STATUS_ROUTES = { close: 'closed', reopen: 'reopened', archive: 'archived', restore: 'restored' } as const;
+for (const verb of Object.keys(STATUS_ROUTES) as (keyof typeof STATUS_ROUTES)[]) app.post(`/api/requests/:uid/${verb}`, asyncRoute(async (req, res) => {
+  const request = (await store.view()).find((r) => r.uid === req.params.uid); if (!request) return res.status(404).json({ error: 'Request not found' });
+  const change = STATUS_ROUTES[verb];
+  const refused = ({ close: request.closed && 'This request is already closed.', reopen: !request.closed ? 'This request is open.' : request.archived && 'Restore it from the archive first.',
+    archive: request.archived && 'This request is already archived.', restore: !request.archived && 'This request is not archived.' } as const)[verb];
+  if (refused) return res.status(400).json({ error: refused });
+  const at = new Date().toISOString(); const note = String(req.body?.note || '').trim().slice(0, 2000);
+  const record = (c: typeof change, n = '') => RequestStatusSchema.parse({ uid: randomUUID(), requestUid: request.uid, change: c, note: n, by: config.user, at, machine: config.machine, toolVersion: config.version });
+  await store.append('status', record(change, note));
+  console.log(`${request.id}: ${change} by ${config.user}${note ? ` (${note})` : ''}.`);
+  emit(); res.json((await store.view()).find((r) => r.uid === request.uid));
 }));
 
 /** A follow-up from the asker. It is added to the thread and the request goes back to the AI. */
@@ -179,6 +192,7 @@ const findAction = async (uid: string, aid: string) => {
 app.post('/api/requests/:uid/actions/:aid/approve', asyncRoute(async (req, res) => {
   const { request, action } = await findAction(String(req.params.uid), String(req.params.aid));
   if (!request) return res.status(404).json({ error: 'Request not found' }); if (!action) return res.status(404).json({ error: 'Action not found' });
+  if (request.closed) return res.status(400).json({ error: `${request.id} is closed. Reopen it to approve its actions.` });
   if (action.mode === 'write' && req.body.confirmation !== 'REPAIR') return res.status(400).json({ error: 'Type REPAIR to approve a writing action.' });
   if (action.type === 'update' && req.body.confirmation !== 'UPDATE') return res.status(400).json({ error: 'Type UPDATE to install a new version of the app.' });
   const record = await executeAction(request, action, { workspace: req.body.workspace, version: req.body.version }, { approval: 'manual', workspaceSource: 'chosen' }, emit);
