@@ -14,11 +14,11 @@ Read it first. It has the request (question, thread, machine), the `task` the in
 2. Make the **smallest change that does the task completely**, in the style of the surrounding code.
 3. Add or update tests (`server/*.test.ts`, Vitest) for the new behaviour.
 4. Run `npm test` and `npm run build` until both pass. The host runs both again before releasing; a failure means no release.
-5. If you add a tool, give it `minVersion: '<releaseVersion>'`, and document it in `.claude/commands/gis-ai-inbox.md` so the inbox AI can propose it.
+5. If you add a tool, give it `minVersion: '<releaseVersion>'`. You cannot edit anything under `.claude/` (Claude Code protects it), including the inbox instructions: put what the inbox AI must be told (new tools, changed procedures) in `.release.json` as `"inboxNotes"`, and a developer adds it.
 6. Write `.release.json` in the worktree root:
 
 ```json
-{ "summary": "One or two sentences the requester will read: what is new and how to use it.", "notes": "What changed, for developers: files, behaviour, anything to set up." }
+{ "summary": "One or two sentences the requester will read: what is new and how to use it.", "notes": "What changed, for developers: files, behaviour, anything to set up.", "inboxNotes": "Optional: what to add to the inbox AI's instructions." }
 ```
 
 If the task cannot be done safely or sensibly, change nothing and write `{ "impossible": "why, in one or two sentences" }` instead.

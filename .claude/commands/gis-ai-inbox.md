@@ -31,7 +31,7 @@ Failed records with `transient: true` (for example ArcGIS "Product License has n
 
 Set `targetMachine` to the request's `machine` and `requiresVersion` to the tool's version: `0.3.1` for `py.run`, `0.3.0` for the others below. `scope` is one line saying what the action does. `mode` must match the tool.
 
-**Files** (`"type": "run"`, no workspace needed; only inside that machine's allowed folders, `GIS_AI_ALLOWED_FOLDERS`; full Windows paths):
+**Files** (`"type": "run"`, no workspace needed; only inside that machine's allowed folders; full Windows paths):
 
 | tool | mode | parameters |
 |---|---|---|
@@ -66,7 +66,7 @@ Set `targetMachine` to the request's `machine` and `requiresVersion` to the tool
 
 **Results.** A finished action's output is in `actionRecords[].result.data` (folder entries, file text, query rows, rows changed, backup locations, script output). A failed action's reason is in its `note`. Base your next step on these.
 
-**Refusals are facts, not errors to work around.** If a path is outside the allowed folders, say so and name the setting (`GIS_AI_ALLOWED_FOLDERS` in that machine's `.env`). Do not retry with another path to get around it.
+**Refusals are facts, not errors to work around.** If a path is outside the allowed folders, say so and tell the person to add the folder (or drive) in the app on that machine: sidebar → **Allowed folders**, type ALLOW. From version 0.4.1 that panel is the way to do it; `GIS_AI_ALLOWED_FOLDERS` in `.env` still works too. You cannot change the list, and must not ask for a version that lets you. Do not retry with another path to get around a refusal.
 
 **New functionality.** When the request (or a follow-up) needs something the app cannot do yet, such as a new tool, a new screen or a change to how it works, **ask for it to be built**. Do not just say it is not possible. Write `logs/develop/<AI id>.json`:
 

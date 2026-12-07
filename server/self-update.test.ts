@@ -58,6 +58,12 @@ describe('installing a release on a GIS machine', () => {
     await expect(installRelease('0.4.1', { repo: machine, sh: fakeNpm([], ['run build']), current: '0.4.0' })).rejects.toThrow(/rolled back/);
     expect(git(machine, 'rev-parse', 'HEAD')).toBe(before); expect((await readFile(path.join(machine, 'feature.txt'), 'utf8')).replace(/\r/g, '')).toBe('v0.4.0\n');
   });
+  it('puts back a package-lock.json that npm rewrote, instead of refusing', async () => {
+    const { machine, release } = await setup(); await release('0.4.1', 'v0.4.1\n');
+    await writeFile(path.join(machine, 'package-lock.json'), '{ "rewritten": "by npm install" }');
+    await expect(installRelease('0.4.1', { repo: machine, sh: fakeNpm([]), current: '0.4.0' })).resolves.toMatchObject({ to: '0.4.1' });
+    expect(git(machine, 'status', '--porcelain')).toBe('');
+  });
   it('refuses when the machine has local code edits, an unknown release, or an older version', async () => {
     const { machine, release } = await setup(); await release('0.4.1', 'x');
     await expect(installRelease('0.4.9', { repo: machine, sh: fakeNpm([]), current: '0.4.0' })).rejects.toThrow(/not found/);
@@ -124,6 +130,14 @@ describe('development rounds', () => {
       const cfg = path.join(wt, 'server', 'config.ts'); await writeFile(cfg, (await readFile(cfg, 'utf8')).replace("['Read']", "['Read', 'Bash']"));
     }) });
     expect(outcome).toMatchObject({ status: 'refused' }); expect(git(origin, 'tag')).toBe('v0.4.0');
+  }, 60_000);
+
+  it('refuses when a protected file is the only change', async () => {
+    const { machine, origin, data } = await devSetup();
+    const outcome = await developTask({ to: 'AI0007', task: 'x' }, { repo: machine, data, sh: fakeNpm([]), log: () => undefined, runAi: fakeAi(async (wt) => {
+      await writeFile(path.join(wt, 'server', 'develop.ts'), '// replaced');
+    }) });
+    expect(outcome).toMatchObject({ status: 'refused' }); expect(outcome.status !== 'released' && outcome.reason).toContain('server/develop.ts'); expect(git(origin, 'tag')).toBe('v0.4.0');
   }, 60_000);
 
   it('reports "impossible" without releasing', async () => {

@@ -28,9 +28,17 @@ export const shell: Shell = (command, args, cwd, timeoutMs = 900_000) => new Pro
 
 const git = (repo: string, sh: Shell, ...args: string[]) => sh(config.git, ['-C', repo, ...args], repo);
 
-/** Files tracked by Git that were changed locally. An update would overwrite them, so it refuses. */
+/** Rewritten by `npm install` on each machine; a local change to it is never someone's work. */
+const NPM_LOCK = 'package-lock.json';
+
+/**
+ * Files tracked by Git that were changed locally. An update would overwrite them, so it refuses. A changed
+ * package-lock.json (npm rewrites it during setup) is put back to the committed version instead.
+ */
 async function localEdits(repo: string, sh: Shell) {
-  return (await git(repo, sh, 'status', '--porcelain', '--untracked-files=no')).split(/\r?\n/).filter(Boolean).map((l) => l.slice(3));
+  const changed = () => git(repo, sh, 'diff', '--name-only', 'HEAD').then((out) => out.split(/\r?\n/).map((l) => l.trim()).filter(Boolean));
+  if ((await changed()).includes(NPM_LOCK)) await git(repo, sh, 'checkout', '--', NPM_LOCK);
+  return changed();
 }
 
 /**

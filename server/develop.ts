@@ -106,10 +106,15 @@ export async function developTask(task: Task, opts: DevelopOptions = {}): Promis
     if (ran.code !== 0) return fail('failed', `the development round ended with exit code ${ran.code}.`);
 
     const notesFile = path.join(worktree, '.release.json');
-    const notes = JSON.parse(await readFile(notesFile, 'utf8').catch(() => '{}')) as { summary?: string; notes?: string; impossible?: string };
+    const notes = JSON.parse(await readFile(notesFile, 'utf8').catch(() => '{}')) as { summary?: string; notes?: string; impossible?: string; inboxNotes?: string };
+    // The round cannot edit .claude/; what the inbox AI must now be told goes to a developer through the notes.
+    if (notes.inboxNotes) notes.notes = `${notes.notes || ''}
+
+TO DO for a developer, add to .claude/commands/gis-ai-inbox.md: ${notes.inboxNotes}`.trim();
     await rm(notesFile, { force: true });
     if (notes.impossible) return fail('no-change', notes.impossible);
-    const files = (await git(worktree, 'status', '--porcelain', '--untracked-files=all')).split(/\r?\n/).filter(Boolean).map((l) => l.slice(3).replace(/^"|"$/g, ''));
+    await git(worktree, 'add', '-A'); // stage everything, new files included, so the list below is complete
+    const files = (await git(worktree, '-c', 'core.quotePath=false', 'diff', '--cached', '--name-only')).split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
     if (!files.length) return fail('no-change', notes.summary || 'the development round changed no files.');
     const refused = protectedChange(files, configBefore, await readFile(path.join(worktree, 'server', 'config.ts'), 'utf8'));
     if (refused) return fail('refused', refused);
