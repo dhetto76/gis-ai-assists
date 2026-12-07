@@ -31,6 +31,15 @@ npm run ai-host
 
 The host takes a single-instance lock, performs a catch-up inbox check, listens for content-free `ai-request` signals, runs a periodic fallback check, and writes readable daily logs plus raw round output.
 
+**Turn the relay on.** Without it, a new message waits for the host's next periodic check (up to `GIS_AI_SYNC_INTERVAL_MS`, 3 minutes), and the app has no way to know what the host is doing. Set the same two values in `.env` on the AI host and on every GIS machine, then restart both:
+
+```
+GIS_AI_RELAY_ENABLED=true
+GIS_AI_RELAY_TOPIC=gis-ai-<long random text, kept private>
+```
+
+With the relay on, signals carry only these words, never request content: `ai-request` (a message is waiting), `ai-reply` (replies were pushed; apps pull at once), and `host-idle` / `host-answering` / `host-building` (what the host is doing; `host-idle` after every round doubles as a heartbeat). Waiting requests and the sidebar show the host as *answering now*, *building a new version*, *online*, or *offline* when it has been silent for three rounds.
+
 **`data/` syncs both ways through Git, with no manual commands.** `data/` must be its own repository with an upstream branch.
 
 - **The app (`npm start`)** commits and pushes every change about 1.5 s after it happens (a request, an approval, a run, a rejection). It also pulls every `GIS_AI_DATA_SYNC_MS` (60 s by default). When a pull brings new data, such as an AI reply, open pages refresh.

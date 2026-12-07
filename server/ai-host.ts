@@ -7,7 +7,7 @@ import { subscribe, publish } from './relay.js';
 import { syncData } from './git-sync.js';
 import { resolveHostCommand, killTree } from './host-command.js';
 import { pullOwnCode, restartApp } from './self-update.js';
-import { runDevelopTasks } from './develop.js';
+import { runDevelopTasks, developTasksWaiting } from './develop.js';
 
 const logDir = path.resolve('logs'); const rawDir = path.join(logDir, 'raw'); const lockPath = path.resolve('server/.ai-host.lock');
 await mkdir(rawDir, { recursive: true });
@@ -48,7 +48,7 @@ async function round(trigger: string) {
     await sync(`AI host sync (${config.machine})`);
     const count = await waitingCount(); await log(`${trigger}: inbox contains ${count} request${count === 1 ? '' : 's'} waiting for AI.`); if (!count) return;
     const stamp = new Date().toISOString().replace(/[:.]/g, '-'); const rawPath = path.join(rawDir, `${stamp}.jsonl`); const started = Date.now();
-    await log('Starting unattended AI round. The AI may not run GIS tools or ask blocking questions.');
+    await log('Starting unattended AI round. The AI may not run GIS tools or ask blocking questions.'); void publish('host-answering');
     const allowed = config.host.allowedTools.length ? ['--allowedTools', ...config.host.allowedTools] : [];
     const host = await resolveHostCommand(config.host.command, [...config.host.args, ...allowed]);
     const child = spawn(host.command, host.args, { cwd: process.cwd(), shell: host.shell, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, GIS_AI_UNATTENDED: '1' } }); let raw = '';
@@ -59,13 +59,18 @@ async function round(trigger: string) {
     // which can take many minutes: the asker sees "a new version is being built" at once, not when it is done.
     await sync(`AI replies (${config.machine})`);
     if (result.code === 0) { await publish('ai-reply'); await log('Reply signal sent.'); }
+    if (await developTasksWaiting()) await publish('host-building');
     const built = await runDevelopTasks(log);
     if (built.length) {
       await log(`Development: ${built.map((o) => o.status === 'released' ? `released ${o.version}` : o.status).join(', ')}.`);
       await sync(`AI development (${config.machine})`); await publish('ai-reply'); await log('Development reply signal sent.');
     }
   } catch (error) { await log(`Round failed: ${error instanceof Error ? error.message : error}`); }
-  finally { running = false; if (pending) { pending = false; setTimeout(() => void round('Queued signal'), 500); } }
+  finally {
+    running = false;
+    if (pending) { pending = false; setTimeout(() => void round('Queued signal'), 500); }
+    else void publish('host-idle'); // also the heartbeat: pages show the host as offline when it stops coming
+  }
 }
 
 const abort = new AbortController(); const shutdown = async () => { abort.abort(); await lock.close(); await unlink(lockPath).catch(() => {}); process.exit(0); };

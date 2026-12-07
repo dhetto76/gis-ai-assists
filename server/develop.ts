@@ -173,6 +173,11 @@ TO DO for a developer, add to .claude/commands/gis-ai-inbox.md: ${notes.inboxNot
   }
 }
 
+/** True when development is on and at least one task is queued (the host then tells pages it is building). */
+export async function developTasksWaiting() {
+  return config.develop.enabled && (await readdir(developDir).catch(() => [] as string[])).some((n) => n.endsWith('.json'));
+}
+
 /** Runs every queued develop task, one at a time, moving each to logs/develop/done afterwards. */
 export async function runDevelopTasks(log: (line: string) => Promise<void> | void, opts: DevelopOptions = {}) {
   if (!config.develop.enabled) return [];

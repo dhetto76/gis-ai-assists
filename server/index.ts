@@ -6,7 +6,7 @@ import { config } from './config.js';
 import { store } from './store.js';
 import { packs, findPack } from './packs.js';
 import { scrubSecrets } from './security.js';
-import { publish } from './relay.js';
+import { publish, subscribe, type HostSignal } from './relay.js';
 import { actionRecord } from './actions.js';
 import { adapter } from './adapter.js';
 import { autoApproveSweep, cancelDependents, executeAction } from './runner.js';
@@ -65,9 +65,23 @@ async function checkForUpdates() {
 }
 /** "Check for updates" in Settings › Updates. Installing still needs UPDATE typed. */
 app.post('/api/update/check', asyncRoute(async (_req, res) => res.json(await checkForUpdates())));
+/**
+ * What the AI host is doing, from its relay signals: idle (sent after every round, so also a heartbeat), answering or
+ * building. Without the relay nothing is known. A host silent for longer than three rounds counts as offline.
+ */
+let hostSignal: { signal: HostSignal; at: string } | undefined;
+function hostStatus() {
+  if (!config.relay.enabled) return { state: 'unknown' as const };
+  if (!hostSignal) return { state: 'unknown' as const };
+  const state = ({ 'host-idle': 'idle', 'host-answering': 'answering', 'host-building': 'building' } as const)[hostSignal.signal];
+  // A development round can take up to its time limit; any other state should be refreshed within a few rounds.
+  const quiet = Date.now() - Date.parse(hostSignal.at) > (state === 'building' ? config.develop.timeout + 15 * 60_000 : Math.max(3 * config.syncInterval, 10 * 60_000));
+  return { state: quiet ? 'offline' as const : state, since: hostSignal.at };
+}
+
 /** After an update is installed: push the records first, so every machine sees it, then restart on the new code. */
 const restartAfterUpdate = (version: string) => setTimeout(() => void (async () => { if (config.gitSync.enabled) { clearTimeout(syncTimer); await runSync().catch(() => undefined); } await restartApp(`Updated to ${version}.`); })(), 500);
-app.get('/api/health', asyncRoute(async (_req, res) => res.json({ ok: true, release: await availableRelease(), version: config.version, machine: config.machine, user: config.user, relay: config.relay.enabled ? 'connected' : 'fallback', host: 'unknown', updateCheck: lastCheck, autoApprove: config.autoApprove, allowedFolders: allowedFolders.effective().length, sync: { enabled: config.gitSync.enabled, ...lastSync } })));
+app.get('/api/health', asyncRoute(async (_req, res) => res.json({ ok: true, release: await availableRelease(), version: config.version, machine: config.machine, user: config.user, relay: config.relay.enabled ? 'connected' : 'fallback', host: hostStatus(), updateCheck: lastCheck, autoApprove: config.autoApprove, allowedFolders: allowedFolders.effective().length, sync: { enabled: config.gitSync.enabled, ...lastSync } })));
 
 /** Installs a release from the 'Update available' banner. A person types UPDATE. */
 app.post('/api/update', asyncRoute(async (req, res) => {
@@ -193,6 +207,12 @@ const sweep = async () => {
 };
 setInterval(() => void sweep(), Math.min(config.syncInterval, 60_000)); void sweep();
 if (config.gitSync.enabled) { setInterval(() => scheduleSync(0), config.gitSync.interval); scheduleSync(0); }
+// Relay signals: replies are pulled the moment the AI host says they are pushed, not on the next sync timer; host
+// status is shown on waiting requests. The last 30 minutes are replayed at start-up so the status is known at once.
+void subscribe((signal, at) => {
+  if (signal === 'ai-reply') scheduleSync(0);
+  else if (signal.startsWith('host-') && (!hostSignal || at >= hostSignal.at)) { hostSignal = { signal: signal as HostSignal, at }; broadcast('host'); }
+}, new AbortController().signal, { since: '30m' });
 // GitHub is asked for new versions shortly after start and then every few hours (GIS_AI_UPDATE_CHECK_MS, 0 = only on request).
 if (config.updateCheckInterval > 0) { setTimeout(() => void checkForUpdates(), 30_000); setInterval(() => void checkForUpdates(), config.updateCheckInterval); }
 app.listen(config.port, () => console.log(`GIS AI Assist ${config.version} listening on http://localhost:${config.port}${config.autoApprove.enabled ? ` (auto-approve: ${config.autoApprove.tools.join(', ')})` : ''}`));
