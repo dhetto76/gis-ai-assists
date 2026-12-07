@@ -8,3 +8,4 @@ debug.log
 *.tsbuildinfo
 server/.ai-host.lock
 runs/
+data-old-*/

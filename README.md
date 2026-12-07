@@ -2,6 +2,15 @@
 
 Windows-first implementation of the request → unattended AI → human-approved GIS action loop in the BRD.
 
+## Quick start (Windows)
+
+You need two kinds of machine. They can be the same PC.
+
+- **REMOTE** (a GIS machine, where people use the app): double-click **`start-remote.bat`**.
+- **HOST** (the AI Host, which runs Claude Code): double-click **`start-host.bat`**.
+
+On the first run, each script installs packages and creates `.env` with this PC's name and user. It then asks for the URL of a **private** GitHub repo for the shared data; create an empty one first. Use the same URL on every machine. The first machine to run creates the repo's first commit. The host script also installs Claude Code and asks you to sign in once. Later runs skip all of this and just start. Keep the windows open.
+
 ## Run locally
 
 ```powershell
