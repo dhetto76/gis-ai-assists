@@ -72,10 +72,12 @@ export type Reply = z.infer<typeof ReplySchema>;
 
 export const ActionRecordSchema = z.object({
   uid: z.string().uuid(), requestUid: z.string().uuid(), actionAid: z.string(), state: ActionState, note: z.string().default(''),
+  /** Catalogue tool of a run action. */
+  tool: z.string().optional(),
   /** Explicit workspace/version the action ran on. Absent only on legacy, rejected or cancelled records. */
   workspace: z.string().optional(), version: z.string().optional(),
   approval: z.enum(['manual', 'auto']).optional(),
-  workspaceSource: z.enum(['chosen', 'request-history', 'user-history']).optional(),
+  workspaceSource: z.enum(['chosen', 'request-history', 'user-history', 'request-snapshot']).optional(),
   runTag: z.string().optional(), runDir: z.string().optional(), runName: z.string().optional(), producedBy: z.string().optional(),
   /** Features loaded per entity for this run. */
   loadedCounts: z.record(z.string(), z.number().int().nonnegative()).optional(),
@@ -93,5 +95,6 @@ export const RunRecordSchema = z.object({
 });
 export type RunRecord = z.infer<typeof RunRecordSchema>;
 
-export type ToolEntry = { name: string; label: string; pack: string; mode: 'read' | 'write'; minVersion: string; parameters: z.ZodType; requiredEntities?: (parameters: Record<string, unknown>) => string[] };
+/** target: 'gis' (default) runs on a chosen workspace/version; 'files' works on this machine's allowed folders and needs none. */
+export type ToolEntry = { name: string; label: string; pack: string; mode: 'read' | 'write'; minVersion: string; parameters: z.ZodType; requiredEntities?: (parameters: Record<string, unknown>) => string[]; target?: 'gis' | 'files' };
 export type DomainPack = { id: string; name: string; description: string; standingRules: string[]; denyFields: string[]; tools: ToolEntry[] };

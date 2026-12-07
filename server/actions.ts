@@ -20,16 +20,26 @@ export function validateAction(input: unknown, machine = config.machine): Action
   if (action.type === 'run') {
     const tool = findTool(action.tool); if (!tool) throw new Error(`Tool ${action.tool} is not in the catalogue.`);
     if (tool.mode !== action.mode) throw new Error('Action mode does not match the catalogue.');
-    tool.parameters.parse(action.parameters);
+    action.parameters = tool.parameters.parse(action.parameters) as Record<string, unknown>; // with defaults filled in
     if (action.mode === 'write' && isProduction(action.scope)) throw new Error('Writes to default/production are blocked.');
   }
   return action;
 }
 
+/** Version recorded for a file geodatabase, which has no versions. */
+export const FILE_GDB_VERSION = 'file-gdb';
+export const isFileGdb = (workspace: string) => /\.gdb[\\/]?$/i.test(workspace.trim());
+/** Target recorded for file tools, which work on this machine's allowed folders, not a workspace. */
+export const FILES_TARGET: ExecTarget = { workspace: '-', version: '-' };
+export const needsWorkspace = (action: Action) => action.type === 'run' && findTool(action.tool)?.target !== 'files';
+
 /** Every query/run/fix carries an explicit workspace/version. Validates it against the action. */
 export function validateTarget(action: Action, input: unknown): ExecTarget {
+  if (!needsWorkspace(action)) return FILES_TARGET;
   const raw = (input ?? {}) as Record<string, unknown>;
-  const parsed = ExecTargetSchema.safeParse({ workspace: String(raw.workspace ?? ''), version: String(raw.version ?? '') });
+  const workspace = String(raw.workspace ?? ''); let version = String(raw.version ?? '').trim();
+  if (!version && isFileGdb(workspace)) version = FILE_GDB_VERSION; // a file geodatabase has no versions
+  const parsed = ExecTargetSchema.safeParse({ workspace, version });
   if (!parsed.success) throw new Error(`Choose the workspace and version to run on: ${parsed.error.issues.map((i) => i.message).join('; ')}.`);
   const target = parsed.data;
   if (action.type === 'run' && action.mode === 'write' && (isProduction(target.version) || isProduction(target.workspace))) throw new Error('Writes to default/production are blocked.');
@@ -103,18 +113,21 @@ export function assertScopeLoaded(action: Action, loadedCounts: Record<string, n
 
 // ---- Auto-approval workspace -------------------------------------------------------------------
 
-export type ResolvedTarget = { target: ExecTarget; source: 'request-history' | 'user-history' } | { target: undefined; reason: string };
+export type ResolvedTarget = { target: ExecTarget; source: 'request-history' | 'user-history' | 'request-snapshot' } | { target: undefined; reason: string };
 
 /**
  * Workspace for an auto-approved action: the version this request was last approved on by hand on this
- * machine, else the last version this user approved any AI action on, else none (wait for a person).
+ * machine, else the last version this user approved any AI action on, else the workspace/version written on
+ * the request itself, else none (wait for a person).
  */
-export function resolveAutoTarget(records: ActionRecord[], requestUid: string, machine = config.machine, user = config.user): ResolvedTarget {
+export function resolveAutoTarget(records: ActionRecord[], requestUid: string, machine = config.machine, user = config.user, snapshot?: { workspace?: string; version?: string }): ResolvedTarget {
   const manual = records.filter((r) => r.state === 'approved' && r.approval === 'manual' && r.workspace && r.version).sort((a, b) => a.at.localeCompare(b.at));
   const sameRequest = manual.filter((r) => r.requestUid === requestUid && r.machine === machine).at(-1);
   if (sameRequest) return { target: { workspace: sameRequest.workspace!, version: sameRequest.version! }, source: 'request-history' };
   const byUser = manual.filter((r) => r.by === user).at(-1);
   if (byUser) return { target: { workspace: byUser.workspace!, version: byUser.version! }, source: 'user-history' };
+  const workspace = snapshot?.workspace?.trim(); const version = snapshot?.version?.trim() || (workspace && isFileGdb(workspace) ? FILE_GDB_VERSION : '');
+  if (workspace && version) return { target: { workspace, version }, source: 'request-snapshot' };
   return { target: undefined, reason: 'No workspace has been approved by hand yet; waiting for a person to choose one.' };
 }
 

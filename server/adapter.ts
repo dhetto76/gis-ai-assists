@@ -1,10 +1,19 @@
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { config } from './config.js';
-import { assertScopeLoaded, requiredEntities } from './actions.js';
+import { assertScopeLoaded, EmptyScopeError, requiredEntities } from './actions.js';
+import { allowedPath, listFolder, readTextFile, writeTextFile } from './files.js';
+import { killTree } from './host-command.js';
+import { scrubSecrets } from './security.js';
 import type { Action, ExecTarget } from './model.js';
 
-export type RunResult = { runTag: string; runDir: string; outputs: string[]; lastLogLine: string; loadedCounts: Record<string, number>; producedBy: string };
+/** `data`: what the run found or changed, stored on the action record so the AI can read it. */
+export type RunResult = { runTag: string; runDir: string; outputs: string[]; lastLogLine: string; loadedCounts: Record<string, number>; producedBy: string; data?: unknown };
+
+/** A run that failed after producing something the AI should see (for example a script's output). */
+export class RunError extends Error { constructor(message: string, public data?: unknown) { super(message); this.name = 'RunError'; } }
 
 /**
  * GIS platform boundary. Implementations must:
@@ -17,6 +26,28 @@ export interface GisAdapter {
   capture(source: string, input: Record<string, unknown>): Promise<Record<string, unknown>>;
   run(action: Action, target: ExecTarget, scopeTag?: string): Promise<RunResult>;
 }
+
+/** Largest result kept on an action record (it is synced through Git and read by the AI). */
+const MAX_RESULT_CHARS = 120_000;
+export function capData(data: unknown): unknown {
+  if (data === undefined) return undefined;
+  const clean = scrubSecrets(data, ['password', 'secret', 'token', 'connectionString']);
+  const json = JSON.stringify(clean);
+  return json.length <= MAX_RESULT_CHARS ? clean : { truncated: true, note: `The result was ${json.length} characters; only the first ${MAX_RESULT_CHARS} are kept. The full result is in the run folder.`, preview: json.slice(0, MAX_RESULT_CHARS) };
+}
+export const resultForRecord = (result: RunResult) => ({ outputs: result.outputs, ...(result.data === undefined ? {} : { data: capData(result.data) }) });
+
+const newRun = async () => { const runTag = `RUN-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`; const runDir = path.join(config.runsDir, runTag); await mkdir(runDir, { recursive: true }); return { runTag, runDir }; };
+/** Writes the manifest and report; call only once the scope check has passed. */
+async function finishRun(runTag: string, runDir: string, target: ExecTarget, scopeTag: string | undefined, loadedCounts: Record<string, number>, data: unknown) {
+  const manifest = { runTag, producedBy: config.machine, workspace: target.workspace, version: target.version, scopeTag, loadedCounts, startedAt: new Date().toISOString() };
+  await writeFile(path.join(runDir, 'manifest.json'), JSON.stringify(manifest, null, 2));
+  const report = path.join(runDir, 'report.json');
+  await writeFile(report, JSON.stringify({ ...manifest, finishedAt: new Date().toISOString(), data }, null, 2));
+  return report;
+}
+/** A run that stopped before changing anything leaves no folder behind. */
+const dropIfEmpty = async (runDir: string) => { if (!(await readdir(runDir).catch(() => ['?'])).length) await rm(runDir, { recursive: true, force: true }); };
 
 export class MockArcGisAdapter implements GisAdapter {
   async capture(_source: string, input: Record<string, unknown>) { return input; }
@@ -37,4 +68,77 @@ export class MockArcGisAdapter implements GisAdapter {
   }
 }
 
-export const adapter: GisAdapter = new MockArcGisAdapter();
+/** fs.list / fs.read / fs.write on this machine's allowed folders. */
+export class FilesAdapter {
+  constructor(private roots = config.allowedFolders) {}
+  async run(action: Action & { type: 'run' }, target: ExecTarget, scopeTag?: string): Promise<RunResult> {
+    const p = action.parameters as Record<string, unknown>;
+    const { runTag, runDir } = await newRun();
+    try {
+      let data: unknown; let lastLogLine: string;
+      if (action.tool === 'fs.list') { const r = await listFolder(String(p.path), Number(p.depth ?? 1), this.roots); data = r; lastLogLine = `Listed ${r.entries.length} entries in ${r.folder}${r.truncated ? ' (truncated)' : ''}`; }
+      else if (action.tool === 'fs.read') { const r = await readTextFile(String(p.path), Number(p.maxBytes ?? 32_000), this.roots); data = r; lastLogLine = 'binary' in r ? `${r.file} is binary; content not returned` : `Read ${r.content.length} characters of ${r.file}${r.truncated ? ' (truncated)' : ''}`; }
+      else if (action.tool === 'fs.write') { const r = await writeTextFile(String(p.path), String(p.content ?? ''), (p.mode as 'create' | 'overwrite' | 'append') ?? 'create', path.join(runDir, 'backup'), this.roots); data = r; lastLogLine = `${r.mode === 'create' ? 'Created' : r.mode === 'append' ? 'Appended to' : 'Overwrote'} ${r.file} (${r.bytesWritten} bytes)${r.backup ? `; original backed up to ${r.backup}` : ''}`; }
+      else throw new Error(`${action.tool} is not a file tool.`);
+      const report = await finishRun(runTag, runDir, target, scopeTag, {}, data);
+      return { runTag, runDir, outputs: [report], loadedCounts: {}, producedBy: config.machine, lastLogLine, data };
+    } catch (error) { await dropIfEmpty(runDir); throw error; }
+  }
+}
+
+const sidecar = path.join(path.dirname(fileURLToPath(import.meta.url)), 'arcpy', 'sidecar.py');
+const datasetParams: Record<string, string[]> = { 'gis.query': ['dataset'], 'gis.update': ['dataset'], 'gis.calculate': ['dataset'], 'gis.delete': ['dataset'], 'gis.append': ['source', 'target'] };
+
+/** gis.* tools: run by server/arcpy/sidecar.py with ArcGIS Pro's Python. */
+export class ArcpyAdapter {
+  constructor(private python = config.arcpy.python, private roots = config.allowedFolders, private timeout = config.arcpy.timeout) {}
+  /** Full path of every dataset the action names; each must be inside the workspace's allowed folders. */
+  async paths(action: Action & { type: 'run' }, workspace: string) {
+    const p = action.parameters as Record<string, unknown>;
+    const names = [...(datasetParams[action.tool] ?? []).map((k) => String(p[k] ?? '')), ...(Array.isArray(p.datasets) ? p.datasets.map(String) : [])].filter(Boolean);
+    const out: Record<string, string> = {};
+    for (const name of names) out[name] = await allowedPath(path.isAbsolute(name) ? name : path.join(workspace, name), this.roots, { credentials: true });
+    return out;
+  }
+  async run(action: Action & { type: 'run' }, target: ExecTarget, scopeTag?: string): Promise<RunResult> {
+    const workspace = await allowedPath(target.workspace, this.roots, { credentials: true });
+    const paths = await this.paths(action, workspace);
+    const { runTag, runDir } = await newRun();
+    const requestFile = path.join(runDir, '..', `${runTag}.request.json`); const responseFile = path.join(runDir, '..', `${runTag}.response.json`);
+    try {
+      await writeFile(requestFile, JSON.stringify({ tool: action.tool, parameters: action.parameters, workspace, version: target.version, paths, runDir }));
+      const outcome = await new Promise<{ code: number | null; output: string; timedOut: boolean }>((resolve, reject) => {
+        const child = spawn(this.python, [sidecar, requestFile, responseFile], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }); let output = ''; let timedOut = false;
+        const timer = setTimeout(() => { timedOut = true; killTree(child); }, this.timeout);
+        child.stdout.on('data', (c) => { output = (output + c).slice(-8000); }); child.stderr.on('data', (c) => { output = (output + c).slice(-8000); });
+        child.on('error', (e) => { clearTimeout(timer); reject(new Error(`Could not start ArcGIS Pro's Python at ${this.python} (set GIS_AI_ARCPY_PYTHON in .env): ${e.message}`)); });
+        child.on('close', (code) => { clearTimeout(timer); resolve({ code, output, timedOut }); });
+      });
+      if (outcome.timedOut) throw new Error(`The GIS action was stopped at the ${Math.round(this.timeout / 60000)} minute limit.`);
+      const response = JSON.parse(await readFile(responseFile, 'utf8').catch(() => { throw new Error(`ArcGIS Pro's Python exited with code ${outcome.code} without a result: ${outcome.output.trim().split(/\r?\n/).at(-1) || 'no output'}`); })) as
+        { ok: boolean; loadedCounts?: Record<string, number>; data?: unknown; lastLogLine?: string; error?: { kind: string; message: string; trace?: string } };
+      const loadedCounts = response.loadedCounts ?? {};
+      if (!response.ok) {
+        if (response.error?.kind === 'empty-scope') throw new EmptyScopeError(Object.keys(loadedCounts).filter((k) => !loadedCounts[k]), loadedCounts);
+        throw new RunError(response.error?.message || 'The GIS action failed.', response.data ?? (response.error?.trace ? { trace: response.error.trace } : undefined));
+      }
+      assertScopeLoaded(action, loadedCounts);
+      const report = await finishRun(runTag, runDir, target, scopeTag, loadedCounts, response.data);
+      return { runTag, runDir, outputs: [report], loadedCounts, producedBy: config.machine, lastLogLine: response.lastLogLine || `${action.tool} completed on ${target.workspace} @ ${target.version}`, data: response.data };
+    } catch (error) { await dropIfEmpty(runDir); throw error; }
+    finally { await rm(requestFile, { force: true }); await rm(responseFile, { force: true }); }
+  }
+}
+
+/** Sends each action to the adapter for its tool: fs.* to files, gis.* to ArcGIS Pro, the rest to the mock. */
+export class RoutingAdapter implements GisAdapter {
+  constructor(private mock = new MockArcGisAdapter(), private files = new FilesAdapter(), private arcpy = new ArcpyAdapter()) {}
+  capture(source: string, input: Record<string, unknown>) { return this.mock.capture(source, input); }
+  run(action: Action, target: ExecTarget, scopeTag?: string): Promise<RunResult> {
+    if (action.type === 'run' && action.tool.startsWith('fs.')) return this.files.run(action, target, scopeTag);
+    if (action.type === 'run' && action.tool.startsWith('gis.')) return this.arcpy.run(action, target, scopeTag);
+    return this.mock.run(action, target, scopeTag);
+  }
+}
+
+export const adapter: GisAdapter = new RoutingAdapter();

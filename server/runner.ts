@@ -1,6 +1,6 @@
 import { config } from './config.js';
-import { actionRecord, dependentsToCancel, EmptyScopeError, isTransientError, resolveAutoTarget, runName, startBlocker, validateAction, validateTarget } from './actions.js';
-import { adapter } from './adapter.js';
+import { actionRecord, dependentsToCancel, EmptyScopeError, FILES_TARGET, isTransientError, needsWorkspace, resolveAutoTarget, runName, startBlocker, validateAction, validateTarget } from './actions.js';
+import { adapter, capData, resultForRecord, RunError } from './adapter.js';
 import { publish } from './relay.js';
 import { publishRuns } from './runs.js';
 import { store, type RequestView } from './store.js';
@@ -15,25 +15,27 @@ export async function executeAction(request: RequestView, action: Action, rawTar
   const key = `${request.uid}/${action.aid}`; if (busy.has(key)) throw new Error(`Action ${action.aid} is already starting.`);
   busy.add(key);
   try {
-    validateAction(action);
+    action = validateAction(structuredClone(action));
     const blocker = startBlocker(action, request.actionRecords); if (blocker) throw new Error(blocker);
     const target: ExecTarget = action.type === 'run' ? validateTarget(action, rawTarget) : { workspace: '-', version: config.version };
-    const scope = { workspace: target.workspace, version: target.version, approval: how.approval, workspaceSource: how.workspaceSource };
-    const note = how.approval === 'auto' ? `Auto-approved on ${target.version} (${how.workspaceSource === 'request-history' ? 'last manual approval for this request' : 'your last manual approval'})` : `Approved by user on ${target.version}`;
+    const scope = { workspace: target.workspace, version: target.version, approval: how.approval, workspaceSource: needsWorkspace(action) ? how.workspaceSource : undefined, tool: action.type === 'run' ? action.tool : undefined };
+    const where = needsWorkspace(action) ? ` on ${target.version}` : ' (allowed folders on this machine)';
+    const source = { 'request-history': 'last manual approval for this request', 'user-history': 'your last manual approval', 'request-snapshot': 'the workspace on the request', chosen: 'chosen' }[how.workspaceSource ?? 'chosen'];
+    const note = how.approval === 'auto' ? `Auto-approved${where}${needsWorkspace(action) ? ` (${source})` : ''}` : `Approved by user${where}`;
     await store.append('actions', actionRecord(request.uid, action.aid, 'approved', note, scope)); notify();
     await store.append('actions', actionRecord(request.uid, action.aid, 'running', 'Started through GIS runner', scope)); notify();
     let record: ActionRecord;
     try {
       const result = await adapter.run(action, target, request.scopeTag);
       const name = runName(result.runTag, request.scopeTag);
-      record = actionRecord(request.uid, action.aid, 'done', result.lastLogLine, { ...scope, runTag: result.runTag, runDir: result.runDir, runName: name, producedBy: result.producedBy, loadedCounts: result.loadedCounts, result: { outputs: result.outputs } });
+      record = actionRecord(request.uid, action.aid, 'done', result.lastLogLine, { ...scope, runTag: result.runTag, runDir: result.runDir, runName: name, producedBy: result.producedBy, loadedCounts: result.loadedCounts, result: resultForRecord(result) });
       await store.append('actions', record);
       await publishRuns(store, config.runsDir, config.machine, { [result.runTag]: { requestUid: request.uid, actionAid: action.aid, runName: name } });
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Run failed';
       const transient = !(error instanceof EmptyScopeError) && isTransientError(message);
       record = actionRecord(request.uid, action.aid, 'failed', transient ? `Transient platform error (retry offered): ${message}` : message,
-        { ...scope, transient, loadedCounts: error instanceof EmptyScopeError ? error.loadedCounts : undefined });
+        { ...scope, transient, loadedCounts: error instanceof EmptyScopeError ? error.loadedCounts : undefined, result: error instanceof RunError && error.data !== undefined ? { data: capData(error.data) } : undefined });
       await store.append('actions', record);
     }
     await cancelDependents(request.uid);
@@ -64,10 +66,10 @@ export async function autoApproveSweep(notify: () => void, log: (line: string) =
       const key = `${request.uid}/${action.aid}`; if (tried.has(key)) continue;
       if (request.actionRecords.some((r) => r.actionAid === action.aid)) continue; // auto never retries; a person does
       if (startBlocker(action, request.actionRecords)) continue;
-      const resolved = resolveAutoTarget(allRecords, request.uid);
+      const resolved = needsWorkspace(action) ? resolveAutoTarget(allRecords, request.uid, config.machine, config.user, request.snapshot) : { target: FILES_TARGET, source: 'chosen' as const };
       tried.add(key);
       if (!resolved.target) { log(`Auto-approve ${request.id}/${action.aid}: ${resolved.reason}`); continue; }
-      log(`Auto-approving ${request.id}/${action.aid} on ${resolved.target.workspace} @ ${resolved.target.version} (${resolved.source}).`);
+      log(`Auto-approving ${request.id}/${action.aid}${needsWorkspace(action) ? ` on ${resolved.target.workspace} @ ${resolved.target.version} (${resolved.source})` : ''}.`);
       await executeAction(request, action, resolved.target, { approval: 'auto', workspaceSource: resolved.source }, notify).catch((e) => log(`Auto-approve ${request.id}/${action.aid} failed to start: ${e instanceof Error ? e.message : e}`));
       return autoApproveSweep(notify, log, tried); // re-read: records changed
     }

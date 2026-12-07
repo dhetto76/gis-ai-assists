@@ -46,6 +46,28 @@ npm run cli -- evidence AI0001    # is each completed run usable as evidence?
 npm run cli -- reply reply.json   # validate and append a sectioned reply
 ```
 
+## Files and GIS editing on a GIS machine
+
+The AI never touches a GIS machine itself. It proposes actions, and they run on the requester's machine once approved. Their results (`actionRecords[].result.data`) sync back for the AI's next round.
+
+On each GIS machine, set in `.env` and restart the app:
+
+```ini
+GIS_AI_ALLOWED_FOLDERS=D:\GISData;C:\Projects   # the only folders file and GIS actions may touch
+GIS_AI_AUTO_APPROVE=true                        # optional: let reads run without a click
+GIS_AI_AUTO_APPROVE_TOOLS=qc.inspect,qc.recheck,gp.describe,migration.validate,migration.reconcile,fs.list,fs.read,gis.query
+```
+
+| Tools | What they do | Safeguards |
+|---|---|---|
+| `fs.list`, `fs.read` | List folders, read text files | Allowed folders only; `.env`, `.sde`, key files never read; secrets redacted |
+| `fs.write` | Create, overwrite or append a text file | Person types REPAIR; original copied to the run folder first |
+| `gis.query` | Count, schema and rows of a feature class/table | Explicit workspace/version; empty scope stops |
+| `gis.update`, `gis.calculate`, `gis.delete`, `gis.append` | Edit with ArcGIS Pro (arcpy) | Person types REPAIR; DEFAULT/production blocked; stops unchanged unless the `where` matches `expectedCount` rows; matched rows saved to `before.json` and a file geodatabase copied before the edit |
+| `gis.script` | Runs an AI-written arcpy script | Person types REPAIR after reading the full script in the app; file geodatabase copied first. **This is code execution on the GIS machine: the review is the safeguard.** |
+
+Enterprise data: the workspace is a `.sde` connection file and the version a named, non-default version (edits go through `ChangeVersion`, traditional versioning). File geodatabase: the workspace is the `.gdb` and the version is left empty. Backups live in `runs/<run tag>/` on the GIS machine.
+
 ## Rules the core enforces
 
 | Rule | Where |
@@ -65,7 +87,7 @@ npm run cli -- reply reply.json   # validate and append a sectioned reply
 - `server/ai-host.ts` + `server/git-sync.ts`: debounced, single-round unattended listener that always pulls first
 - `server/actions.ts`: target, version, catalogue, schema, workspace, ordering, and write-scope guards
 - `server/runner.ts`: the single execution path for manual and auto approval
-- `server/adapter.ts`: GIS platform boundary; currently a safe mock runner
+- `server/adapter.ts`: GIS platform boundary. Routes `fs.*` to `server/files.ts` (allowed folders), `gis.*` to `server/arcpy/sidecar.py` (ArcGIS Pro), and the older QC/migration/geoprocessing tools to a safe mock
 - `server/runs.ts`, `server/evidence.ts`: run provenance and evidence checks
 - `server/trace.ts`: trace/check log format and strict evaluation
 - `server/packs.ts`: Data QC, data migration, and geoprocessing starter packs
