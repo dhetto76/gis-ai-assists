@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { config } from './config.js';
-import { installRelease, pullOwnCode, shell, type Shell } from './self-update.js';
+import { installRelease, latestTagRelease, pullOwnCode, shell, type Shell } from './self-update.js';
 import { developTask, nextPatch, protectedChange } from './develop.js';
 import { FileStore } from './store.js';
 
@@ -73,6 +73,16 @@ describe('installing a release on a GIS machine', () => {
   });
 });
 
+describe('checking GitHub for a new version', () => {
+  it('finds the newest release tag above this machine, with its message, and nothing when up to date', async () => {
+    const { machine, release } = await setup(); await release('0.4.1', 'a'); await release('0.4.10', 'b'); await release('0.4.2', 'c');
+    const found = await latestTagRelease({ repo: machine, sh: fakeNpm([]), current: '0.4.0' });
+    expect(found).toMatchObject({ version: '0.4.10', tag: 'v0.4.10', summary: 'release 0.4.10' });
+    expect(found?.commit).toMatch(/^[0-9a-f]{40}$/);
+    expect(await latestTagRelease({ repo: machine, sh: fakeNpm([]), current: '0.4.10' })).toBeUndefined();
+  });
+});
+
 describe('the AI host keeps its own code current', () => {
   it('pulls main when clean, and leaves another branch alone', async () => {
     const { machine, release } = await setup(); await release('0.4.1', 'new');
@@ -115,6 +125,28 @@ describe('development rounds', () => {
     const reply = (await data.replies()).find((r) => r.to === uid)!;
     expect(reply.actions).toEqual([expect.objectContaining({ type: 'update', version: '0.4.1', targetMachine: 'GIS-02', aid: 'U1' })]);
     expect(existsSync(path.resolve(machine, '..', 'app.develop'))).toBe(false); // worktree removed
+  }, 60_000);
+
+  it('moves the work on top of a release that landed while the AI worked, and takes the next free version', async () => {
+    const { machine, origin, seed, data } = await devSetup(); const calls: string[] = [];
+    const outcome = await developTask({ to: 'AI0007', task: 'x' }, { repo: machine, data, sh: fakeNpm(calls), log: () => undefined, runAi: fakeAi(async (wt) => {
+      const cfg = path.join(seed, 'server', 'config.ts'); await writeFile(cfg, (await readFile(cfg, 'utf8')).replace("'0.4.0'", "'0.4.1'"));
+      await writeFile(path.join(seed, 'other.txt'), 'released meanwhile'); git(seed, 'add', '.'); git(seed, 'commit', '-qm', 'release 0.4.1'); git(seed, 'tag', 'v0.4.1'); git(seed, 'push', '-q', 'origin', 'main', '--tags');
+      await writeFile(path.join(wt, 'new.txt'), 'built by the AI');
+    }) });
+    expect(outcome).toMatchObject({ status: 'released', version: '0.4.2' });
+    expect(git(origin, 'show', 'main:other.txt')).toBe('released meanwhile'); expect(git(origin, 'show', 'main:new.txt')).toBe('built by the AI');
+    expect(git(origin, 'show', 'v0.4.2:server/config.ts')).toContain("version: '0.4.2'"); expect(git(origin, 'rev-parse', 'main~1')).toBe(git(origin, 'rev-parse', 'v0.4.1'));
+    expect(calls).toEqual(['ci --no-audit --no-fund', 'test', 'run build']); // packages unchanged: no second npm ci
+  }, 60_000);
+
+  it('releases nothing when the new work conflicts with a release that landed meanwhile', async () => {
+    const { machine, origin, data, uid, release } = await devSetup();
+    const outcome = await developTask({ to: 'AI0007', task: 'x' }, { repo: machine, data, sh: fakeNpm([]), log: () => undefined, runAi: fakeAi(async (wt) => {
+      await release('0.4.1', 'theirs\n'); await writeFile(path.join(wt, 'feature.txt'), 'ours\n');
+    }) });
+    expect(outcome).toMatchObject({ status: 'failed' }); expect(git(origin, 'show', 'main:feature.txt')).toBe('theirs');
+    expect((await data.replies()).find((r) => r.to === uid)?.sections.conclusion).toMatch(/conflicts/);
   }, 60_000);
 
   it('releases nothing when the tests fail, and says so on the request', async () => {

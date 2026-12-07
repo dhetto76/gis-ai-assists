@@ -19,7 +19,7 @@ export const config = {
   port: asInt(process.env.PORT, 4310),
   machine: process.env.GIS_MACHINE_ID || 'GIS-01',
   user: process.env.GIS_USER || process.env.USERNAME || 'Analyst',
-  version: '0.4.4',
+  version: '0.4.5',
   /** Full path of the Git executable used for every Git command. */
   git: process.env.GIS_AI_GIT || 'C:\\Apps\\PortableGit\\bin\\git.exe',
   dataDir,
@@ -27,6 +27,8 @@ export const config = {
   runsDir: path.resolve(process.env.GIS_AI_RUNS_DIR || './runs'),
   relay: { enabled: asBool(process.env.GIS_AI_RELAY_ENABLED), server: process.env.GIS_AI_RELAY_SERVER || 'https://ntfy.sh', topic: process.env.GIS_AI_RELAY_TOPIC || '' },
   syncInterval: asInt(process.env.GIS_AI_SYNC_INTERVAL_MS, 180_000),
+  /** How often the app asks GitHub for a newer version (release tags). 0 = only when someone clicks "Check for updates". */
+  updateCheckInterval: asInt(process.env.GIS_AI_UPDATE_CHECK_MS, 6 * 3_600_000),
   /** Two-way Git sync of the data folder: every change is committed and pushed; the app also pulls on this interval. */
   gitSync: { enabled: asBool(process.env.GIS_AI_GIT_SYNC, true), interval: asInt(process.env.GIS_AI_DATA_SYNC_MS, 60_000) },
   /** Read-only catalogue tools may run without a click. Writes always need a person. */

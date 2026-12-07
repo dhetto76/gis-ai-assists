@@ -55,10 +55,15 @@ async function round(trigger: string) {
     child.stdout.on('data', (chunk) => { raw += chunk; void writeFile(rawPath, raw); }); child.stderr.on('data', (chunk) => { raw += chunk; void writeFile(rawPath, raw); });
     const result = await new Promise<{ code: number | null; timedOut: boolean }>((resolve) => { let timedOut = false; const timer = setTimeout(() => { timedOut = true; killTree(child); }, config.host.timeout); child.on('close', (code) => { clearTimeout(timer); resolve({ code, timedOut }); }); child.on('error', (error) => { clearTimeout(timer); void log(`Could not start AI command: ${error.message}`); resolve({ code: -1, timedOut: false }); }); });
     await log(result.timedOut ? `Round stopped at the ${Math.round(config.host.timeout / 60000)} minute limit.` : `Round finished in ${Math.round((Date.now() - started) / 1000)}s with exit code ${result.code}.`);
-    const built = await runDevelopTasks(log);
-    if (built.length) await log(`Development: ${built.map((o) => o.status === 'released' ? `released ${o.version}` : o.status).join(', ')}.`);
-    await sync(`AI replies (${config.machine})`); // push the replies before signalling, so the signal never arrives first
+    // Push the replies before signalling, so the signal never arrives first, and before any development round,
+    // which can take many minutes: the asker sees "a new version is being built" at once, not when it is done.
+    await sync(`AI replies (${config.machine})`);
     if (result.code === 0) { await publish('ai-reply'); await log('Reply signal sent.'); }
+    const built = await runDevelopTasks(log);
+    if (built.length) {
+      await log(`Development: ${built.map((o) => o.status === 'released' ? `released ${o.version}` : o.status).join(', ')}.`);
+      await sync(`AI development (${config.machine})`); await publish('ai-reply'); await log('Development reply signal sent.');
+    }
   } catch (error) { await log(`Round failed: ${error instanceof Error ? error.message : error}`); }
   finally { running = false; if (pending) { pending = false; setTimeout(() => void round('Queued signal'), 500); } }
 }

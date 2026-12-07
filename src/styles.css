@@ -57,3 +57,12 @@ button.identity:hover .identity-gear{color:#eaf5f1}
 .folder-warning p{margin:0;flex:1;line-height:1.45}
 .folder-warning svg{flex:none;margin-top:1px}
 .folder-warning button{flex:none;display:flex;gap:6px;align-items:center;border:1px solid #d9a94c;background:#fff;color:#6b4a12;border-radius:7px;padding:6px 10px;font-size:11px;font-weight:700;cursor:pointer}
+.update-check{display:flex;align-items:center;gap:12px;margin:4px 0 12px}
+.update-check .send{display:flex;align-items:center;gap:7px}
+.update-check small{color:var(--muted);font-size:11px}
+.spin{animation:spin 1s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}
+.up-to-date{display:flex;gap:7px;align-items:center;color:#176451;font-size:12px;margin:0 0 12px}
+.update-found{border:1px solid #bfe0d3;background:#f3faf7;border-radius:10px;padding:12px 14px;margin-bottom:12px}
+.update-found-head{display:flex;gap:8px;align-items:center;color:#176451}
+.update-found-head small{color:var(--muted);font-size:11px;margin-left:auto}
+.update-found p{font-size:12px;color:#33433f;margin:8px 0 10px;line-height:1.5}

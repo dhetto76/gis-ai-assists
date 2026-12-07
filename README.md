@@ -52,6 +52,8 @@ Paste a screenshot into the question or the reply box with **Ctrl+V**, drop an i
 
 After an update the open page reloads itself once the app is back on the new version.
 
+**Finding new versions.** A machine learns of a new version in two ways: release records the AI host writes to the synced data folder (within about a minute), and the `v<version>` tags on GitHub, checked shortly after start and every 6 hours (`GIS_AI_UPDATE_CHECK_MS`). Either one shows the "Version X is available" banner and an amber dot on the machine name. **Settings → Updates** shows the current version, has a **Check for updates** button that does both checks at once, and installs the new version after you type UPDATE.
+
 ## Where things go in the app
 
 The sidebar holds **Requests** and the machine name, nothing more. Everything about one request (results, actions, pictures) lives in that request's thread. Settings for the whole machine are sections of one **Settings** window, opened by clicking the machine name (`src/settings.tsx`, `SECTIONS`), and an action that needs a setting links to its section. New features follow the same rule, including the ones the development round builds (`.claude/commands/gis-ai-develop.md`).

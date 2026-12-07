@@ -76,6 +76,25 @@ export async function installRelease(version: string, { repo = process.cwd(), sh
   return { from: current, to: version, commit: moved.after };
 }
 
+/** A release found as a v<version> tag on GitHub (origin), newer than this machine's version. */
+export type TagRelease = { version: string; tag: string; commit: string; summary: string; notes: string; at: string };
+
+/**
+ * Asks GitHub for its release tags and returns the newest one this machine is not on yet, if any. Finds releases that
+ * have no record in the data folder (e.g. pushed by a developer). Throws when GitHub cannot be reached.
+ */
+export async function latestTagRelease({ repo = process.cwd(), sh = shell, current = config.version } = {}): Promise<TagRelease | undefined> {
+  await git(repo, sh, 'fetch', '--tags', '--force', 'origin');
+  const versions = (await git(repo, sh, 'tag', '--list', 'v*')).split(/\r?\n/).map((t) => /^v(\d+\.\d+\.\d+)$/.exec(t.trim())?.[1]).filter((v): v is string => !!v);
+  const newest = versions.filter((v) => !versionAtLeast(current, v)).sort((a, b) => versionAtLeast(a, b) ? -1 : 1)[0];
+  if (!newest) return undefined;
+  const tag = releaseTag(newest);
+  const [commit, at, ...message] = (await git(repo, sh, 'log', '-1', '--format=%H%n%cI%n%B', `${tag}^{commit}`)).split(/\r?\n/);
+  const subject = (message[0] || '').replace(/^Release \d+\.\d+\.\d+:\s*/, '').replace(/\s*\(v\d+\.\d+\.\d+\)$/, '').trim();
+  const body = message.slice(1).filter((l) => !/^Co-Authored-By:/i.test(l)).join('\n').trim();
+  return { version: newest, tag, commit, summary: subject || `Version ${newest} is available.`, notes: body, at: new Date(at).toISOString() };
+}
+
 /**
  * The AI host keeps its own code current: when it is on the release branch with no local edits, it fast-forwards
  * to origin/<branch>. Returns true when the code changed and the host should restart. Never throws.

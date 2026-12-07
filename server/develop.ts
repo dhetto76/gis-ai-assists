@@ -92,8 +92,8 @@ export async function developTask(task: Task, opts: DevelopOptions = {}): Promis
     await git(repo, 'fetch', '--tags', 'origin', branch);
     await git(repo, 'worktree', 'remove', '--force', worktree).catch(() => undefined); await rm(worktree, { recursive: true, force: true }); await git(repo, 'worktree', 'prune');
     await git(repo, 'worktree', 'add', '--detach', worktree, `origin/${branch}`);
-    const base = await git(worktree, 'rev-parse', 'HEAD'); const configBefore = await readFile(path.join(worktree, 'server', 'config.ts'), 'utf8');
-    const version = nextPatch(await readVersion(worktree));
+    let base = await git(worktree, 'rev-parse', 'HEAD'); const configBefore = await readFile(path.join(worktree, 'server', 'config.ts'), 'utf8');
+    let version = nextPatch(await readVersion(worktree));
     await sh('npm', ['ci', '--no-audit', '--no-fund'], worktree);
 
     await mkdir(path.join(developDir, 'work'), { recursive: true });
@@ -119,13 +119,31 @@ TO DO for a developer, add to .claude/commands/gis-ai-inbox.md: ${notes.inboxNot
     const refused = protectedChange(files, configBefore, await readFile(path.join(worktree, 'server', 'config.ts'), 'utf8'));
     if (refused) return fail('refused', refused);
 
+    const identity = await git(worktree, 'config', 'user.email').then(() => [] as string[], () => ['-c', `user.name=GIS AI Assist (${config.machine})`, '-c', `user.email=gis-ai-assist@${config.machine.toLowerCase()}.invalid`]);
+    // A round takes minutes; another release may have landed meanwhile. Move the work on top of the newest code,
+    // so the version number is still free and the tests below run on exactly what will ship.
+    await git(repo, 'fetch', '--tags', 'origin', branch);
+    const latest = await git(repo, 'rev-parse', `origin/${branch}`);
+    if (latest !== base) {
+      await log(`Development for ${request.id}: ${branch} moved on while the AI worked; moving the work on top of it.`);
+      await sh(config.git, ['-C', worktree, ...identity, 'commit', '-q', '-m', 'Development work in progress'], worktree);
+      try { await sh(config.git, ['-C', worktree, ...identity, 'rebase', '-q', latest], worktree); }
+      catch (e) {
+        await git(worktree, 'rebase', '--abort').catch(() => undefined);
+        return fail('failed', `${branch} changed while the AI worked and the new work conflicts with those changes, so nothing was released. Ask again to have it built on the newer code.`, e instanceof Error ? e.message : String(e));
+      }
+      await git(worktree, 'reset', '-q', '--soft', latest);
+      const packagesChanged = await git(worktree, 'diff', '--name-only', base, latest, '--', 'package.json', 'package-lock.json');
+      base = latest; version = nextPatch(await readVersion(worktree));
+      if (packagesChanged) await sh('npm', ['ci', '--no-audit', '--no-fund'], worktree);
+    }
+
     await setVersion(worktree, version);
     await log(`Development for ${request.id}: running the tests and the build.`);
     try { await sh('npm', ['test'], worktree, 1_800_000); } catch (e) { return fail('failed', 'the tests did not pass, so nothing was released.', e instanceof Error ? e.message : String(e)); }
     try { await sh('npm', ['run', 'build'], worktree); } catch (e) { return fail('failed', 'the app did not build, so nothing was released.', e instanceof Error ? e.message : String(e)); }
 
     const summary = (notes.summary || `New functionality for ${request.id}`).trim();
-    const identity = await git(worktree, 'config', 'user.email').then(() => [] as string[], () => ['-c', `user.name=GIS AI Assist (${config.machine})`, '-c', `user.email=gis-ai-assist@${config.machine.toLowerCase()}.invalid`]);
     await git(worktree, 'add', '-A');
     await sh(config.git, ['-C', worktree, ...identity, 'commit', '-q', '-m', `Release ${version}: ${summary.split('\n')[0].slice(0, 120)} (${request.id})\n\n${notes.notes || summary}\n\nBuilt by the GIS AI Assist development round on ${config.machine}; tests and build passed on the host.`], worktree);
     const commit = await git(worktree, 'rev-parse', 'HEAD'); const tag = releaseTag(version);

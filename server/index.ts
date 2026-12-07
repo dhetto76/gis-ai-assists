@@ -12,8 +12,8 @@ import { adapter } from './adapter.js';
 import { autoApproveSweep, cancelDependents, executeAction } from './runner.js';
 import { publishRuns } from './runs.js';
 import { syncData } from './git-sync.js';
-import { ReplySchema, RequestSchema, type Action } from './model.js';
-import { installRelease, restartApp } from './self-update.js';
+import { ReplySchema, RequestSchema, type Action, type Release } from './model.js';
+import { installRelease, latestTagRelease, restartApp } from './self-update.js';
 import { versionAtLeast } from './actions.js';
 import { allowedFolders, isLocalUi, localDrives } from './allowed-folders.js';
 import { checkScreenshots, saveScreenshot, screenshotPath, SCREENSHOT_NAME } from './screenshots.js';
@@ -44,16 +44,35 @@ async function runSync() {
 const emit = (event = 'change') => { broadcast(event); scheduleSync(); };
 const asyncRoute = (fn: express.RequestHandler): express.RequestHandler => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
-/** The newest release this machine is not on yet, if any. */
-const availableRelease = async () => (await store.releases().catch(() => [])).filter((r) => !versionAtLeast(config.version, r.version)).sort((a, b) => versionAtLeast(a.version, b.version) ? -1 : 1)[0];
+/**
+ * Releases come from two places: records in the synced data folder (written by the AI host when it builds one) and
+ * v<version> tags on GitHub, checked from this machine's app folder (finds releases that have no record).
+ */
+let tagRelease: Release | undefined; let lastCheck: { at?: string; error?: string } = {};
+const knownReleases = async () => [...await store.releases().catch(() => [] as Release[]), ...(tagRelease ? [tagRelease] : [])];
+/** The newest release this machine is not on yet, if any. A record wins over a tag for the same version (it has the better summary). */
+const availableRelease = async () => (await knownReleases()).filter((r) => !versionAtLeast(config.version, r.version)).sort((a, b) => a.version === b.version ? (a.by === 'GitHub' ? 1 : -1) : versionAtLeast(a.version, b.version) ? -1 : 1)[0];
+/** Pulls the data folder (release records) and asks GitHub for tags. Never throws; the error is kept for the page. */
+async function checkForUpdates() {
+  if (config.gitSync.enabled) { clearTimeout(syncTimer); await runSync().catch(() => undefined); }
+  try {
+    const found = await latestTagRelease();
+    tagRelease = found && { ...found, uid: randomUUID(), files: [], by: 'GitHub', machine: '-' };
+    lastCheck = { at: new Date().toISOString() };
+  } catch (error) { lastCheck = { at: new Date().toISOString(), error: `Could not reach GitHub: ${(error instanceof Error ? error.message : String(error)).split('\n')[0]}` }; }
+  broadcast();
+  return { current: config.version, release: await availableRelease(), checkedAt: lastCheck.at, error: lastCheck.error };
+}
+/** "Check for updates" in Settings › Updates. Installing still needs UPDATE typed. */
+app.post('/api/update/check', asyncRoute(async (_req, res) => res.json(await checkForUpdates())));
 /** After an update is installed: push the records first, so every machine sees it, then restart on the new code. */
 const restartAfterUpdate = (version: string) => setTimeout(() => void (async () => { if (config.gitSync.enabled) { clearTimeout(syncTimer); await runSync().catch(() => undefined); } await restartApp(`Updated to ${version}.`); })(), 500);
-app.get('/api/health', asyncRoute(async (_req, res) => res.json({ ok: true, release: await availableRelease(), version: config.version, machine: config.machine, user: config.user, relay: config.relay.enabled ? 'connected' : 'fallback', host: 'unknown', autoApprove: config.autoApprove, allowedFolders: allowedFolders.effective().length, sync: { enabled: config.gitSync.enabled, ...lastSync } })));
+app.get('/api/health', asyncRoute(async (_req, res) => res.json({ ok: true, release: await availableRelease(), version: config.version, machine: config.machine, user: config.user, relay: config.relay.enabled ? 'connected' : 'fallback', host: 'unknown', updateCheck: lastCheck, autoApprove: config.autoApprove, allowedFolders: allowedFolders.effective().length, sync: { enabled: config.gitSync.enabled, ...lastSync } })));
 
 /** Installs a release from the 'Update available' banner. A person types UPDATE. */
 app.post('/api/update', asyncRoute(async (req, res) => {
   if (req.body.confirmation !== 'UPDATE') return res.status(400).json({ error: 'Type UPDATE to install a new version.' });
-  const version = String(req.body.version || ''); const release = (await store.releases()).find((r) => r.version === version);
+  const version = String(req.body.version || ''); const release = (await knownReleases()).find((r) => r.version === version);
   if (!release) return res.status(404).json({ error: `Release ${version} is not known on this machine yet.` });
   const done = await installRelease(version); res.json(done); restartAfterUpdate(version);
 }));
@@ -174,4 +193,6 @@ const sweep = async () => {
 };
 setInterval(() => void sweep(), Math.min(config.syncInterval, 60_000)); void sweep();
 if (config.gitSync.enabled) { setInterval(() => scheduleSync(0), config.gitSync.interval); scheduleSync(0); }
+// GitHub is asked for new versions shortly after start and then every few hours (GIS_AI_UPDATE_CHECK_MS, 0 = only on request).
+if (config.updateCheckInterval > 0) { setTimeout(() => void checkForUpdates(), 30_000); setInterval(() => void checkForUpdates(), config.updateCheckInterval); }
 app.listen(config.port, () => console.log(`GIS AI Assist ${config.version} listening on http://localhost:${config.port}${config.autoApprove.enabled ? ` (auto-approve: ${config.autoApprove.tools.join(', ')})` : ''}`));

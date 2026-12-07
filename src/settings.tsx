@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Check, CircleAlert, FolderOpen, HardDrive, Settings as SettingsIcon, ShieldCheck, X } from 'lucide-react';
+import { Check, CircleAlert, FolderOpen, HardDrive, RefreshCw, Settings as SettingsIcon, ShieldCheck, Sparkles, X } from 'lucide-react';
 import { api } from './api';
-import type { AllowedFolders } from './types';
+import type { AllowedFolders, Health, Release } from './types';
 
 /**
  * Settings for THIS machine, in one window opened from the machine name at the bottom of the sidebar (or from a
@@ -11,9 +11,10 @@ import type { AllowedFolders } from './types';
  * it. Anything about a single request belongs in that request's thread or action card, not here.
  */
 type SectionProps = { notify: (s: string) => void };
-export type SectionId = 'folders';
+export type SectionId = 'folders' | 'updates';
 const SECTIONS: { id: SectionId; label: string; icon: React.ReactNode; hint: string; Body: (p: SectionProps) => React.ReactElement }[] = [
   { id: 'folders', label: 'Allowed folders', icon: <FolderOpen size={16}/>, hint: 'Where file and GIS actions may work', Body: AllowedFoldersSection },
+  { id: 'updates', label: 'Updates', icon: <RefreshCw size={16}/>, hint: 'Version, check and install', Body: UpdatesSection },
 ];
 
 export function SettingsPanel({ machine, initial = 'folders', onClose, notify }: { machine: string; initial?: SectionId; onClose: () => void; notify: (s: string) => void }) {
@@ -57,5 +58,39 @@ function AllowedFoldersSection({ notify }: SectionProps) {
     </>}
     {error && <p className="form-error"><CircleAlert size={15}/>{error}</p>}
     <div className="privacy"><ShieldCheck size={18}/><p><b>Credential files (.env, .sde, keys) are never read, even inside an allowed folder.</b><span>Every write still needs a person to type REPAIR.</span></p></div>
+  </div>;
+}
+
+/**
+ * Which version this machine runs, whether a newer one exists, and installing it. New versions are also found by
+ * themselves (release records in the synced data folder, and GitHub every few hours); the button checks now.
+ */
+function UpdatesSection({ notify }: SectionProps) {
+  const [health, setHealth] = useState<Health>(); const [release, setRelease] = useState<Release>(); const [checkedAt, setCheckedAt] = useState<string>();
+  const [checking, setChecking] = useState(false); const [installing, setInstalling] = useState(false); const [confirmation, setConfirmation] = useState(''); const [error, setError] = useState(''); const [checked, setChecked] = useState(false);
+  useEffect(() => { api.health().then((h) => { setHealth(h); setRelease(h.release); setCheckedAt(h.updateCheck?.at); if (h.updateCheck?.error) setError(h.updateCheck.error); }).catch(() => undefined); }, []);
+  const check = async () => {
+    setChecking(true); setError('');
+    try { const r = await api.checkUpdate(); setRelease(r.release); setCheckedAt(r.checkedAt); setChecked(true); if (r.error) setError(r.error); }
+    catch (e) { setError(e instanceof Error ? e.message : 'Could not check for updates'); } finally { setChecking(false); }
+  };
+  const install = async () => {
+    if (!release) return; setInstalling(true); setError('');
+    try { await api.install(release.version, confirmation.trim()); notify(`Installed ${release.version}. The app is restarting…`); }
+    catch (e) { setError(e instanceof Error ? e.message : 'Could not install the update'); setInstalling(false); }
+  };
+  const when = (iso?: string) => iso ? new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(new Date(iso)) : 'not yet';
+  return <div className="updates-section">
+    <h3>Updates</h3>
+    <p className="section-intro">This machine runs <b>version {health?.version || '…'}</b>. New versions are found by themselves: the AI host's releases arrive with the shared data, and GitHub is checked every few hours.</p>
+    <div className="update-check"><button type="button" className="send" disabled={checking || installing} onClick={() => void check()}><RefreshCw size={15} className={checking ? 'spin' : ''}/>{checking ? 'Checking…' : 'Check for updates'}</button><small>Last checked on GitHub: {when(checkedAt)}</small></div>
+    {checked && !release && !error && <p className="up-to-date"><Check size={15}/> You have the latest version ({health?.version}).</p>}
+    {release && <div className="update-found">
+      <div className="update-found-head"><Sparkles size={16}/><b>Version {release.version} is available</b><small>{release.requestId ? `built for ${release.requestId}` : release.by === 'GitHub' ? 'found on GitHub' : ''}</small></div>
+      <p>{release.summary}</p>
+      <label>Type UPDATE to install {release.version}. The app restarts in about a minute and this page reloads by itself.<input value={confirmation} onChange={(e) => setConfirmation(e.target.value)} disabled={installing}/></label>
+      <div className="section-actions"><button type="button" className="send" disabled={installing || confirmation.trim() !== 'UPDATE'} onClick={() => void install()}><Check size={16}/>{installing ? 'Installing…' : `Install ${release.version}`}</button></div>
+    </div>}
+    {error && <p className="form-error"><CircleAlert size={15}/>{error}</p>}
   </div>;
 }
