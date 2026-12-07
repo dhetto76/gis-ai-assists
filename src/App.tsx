@@ -129,7 +129,7 @@ function ActionCard({ request, action, tool, notify }: { request: Request; actio
   const approve = async () => { if (!form) return; setBusy(true); setError(''); try { await api.approve(request.uid, action.aid, { workspace: form.workspace, version: form.version }, form.confirmation); setForm(undefined); notify('Action completed and result sent to AI'); } catch (e) { setError(e instanceof Error ? e.message : 'Could not run action'); } finally { setBusy(false); } };
   const reject = async () => { const reason = prompt('Why are you rejecting this action?') || ''; if (!reason) return; setBusy(true); try { await api.reject(request.uid, action.aid, reason); notify('Action rejected'); } catch (e) { setError(e instanceof Error ? e.message : 'Could not reject action'); } finally { setBusy(false); } };
   const verdict = request.evidence.filter((v) => v.actionAid === action.aid).at(-1);
-  const needsTarget = action.type === 'run' && tool?.target !== 'files';
+  const needsTarget = action.type === 'run' && (tool?.target ?? 'gis') === 'gis';
   const fileGdb = !!form && /\.gdb[\\/]?$/i.test(form.workspace.trim()); const versionMissing = needsTarget && !!form && !form.version.trim() && !fileGdb;
   return <div className={`action-card ${action.mode}`}>
     <div className="action-head"><div className="action-icon"><Activity size={18}/></div><div><small>{action.aid} · PROPOSED {action.mode.toUpperCase()} ACTION</small><b>{action.type === 'run' ? action.tool : `Update to ${action.version}`}</b></div>{record && <span className={`record-state ${record.state}`}>{retry ? 'transient error' : record.state}</span>}</div>

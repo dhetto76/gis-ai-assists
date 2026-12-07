@@ -6,8 +6,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { allowedPath, listFolder, readTextFile, writeTextFile } from './files.js';
-import { ArcpyAdapter, FilesAdapter } from './adapter.js';
-import { EmptyScopeError, FILE_GDB_VERSION, resolveAutoTarget, validateAction, validateTarget } from './actions.js';
+import { ArcpyAdapter, FilesAdapter, PythonAdapter } from './adapter.js';
+import { EmptyScopeError, FILE_GDB_VERSION, needsWorkspace, resolveAutoTarget, validateAction, validateTarget } from './actions.js';
 import { checkRunEvidence } from './evidence.js';
 import { config } from './config.js';
 import type { Action, ActionRecord } from './model.js';
@@ -88,6 +88,35 @@ describe('targets and evidence for the new tools', () => {
     const rec = { ...base, tool: 'gis.query', workspace: 'D:\\GIS\\Water.gdb', version: FILE_GDB_VERSION, loadedCounts: { Pipes: 3 } };
     expect(checkRunEvidence({ snapshot: { ...snapshot, workspace: 'D:\\GIS\\Water.gdb' } }, rec, runs).isEvidence).toBe(true);
     expect(checkRunEvidence({ snapshot: { ...snapshot, workspace: 'D:\\GIS\\Other.gdb' } }, rec, runs).isEvidence).toBe(false);
+  });
+});
+
+describe('py.run (plain Python, no workspace)', () => {
+  const py = (script: string) => run('py.run', { purpose: 'test', script }, 'write');
+  it('needs no workspace or version, while gis.script still does', () => {
+    expect(needsWorkspace(py('print(1)'))).toBe(false);
+    expect(validateTarget(py('print(1)'), {})).toEqual({ workspace: '-', version: '-' });
+    expect(needsWorkspace(run('gis.script', { purpose: 'x', script: 'print(1)' }, 'write'))).toBe(true);
+  });
+  it('is a write that must name its purpose and takes no other parameters', () => {
+    expect(() => validateAction(run('py.run', { purpose: 'x', script: 'print(1)' }, 'read'))).toThrow(/mode/);
+    expect(() => validateAction(run('py.run', { purpose: 'x', script: 'print(1)', datasets: [] }, 'write'))).toThrow();
+    expect(() => validateAction(run('py.run', { script: 'print(1)' }, 'write'))).toThrow();
+  });
+  it('its result is evidence without a workspace or counts', () => {
+    const rec: ActionRecord = { uid: randomUUID(), requestUid: randomUUID(), actionAid: 'A1', state: 'done', note: '', runTag: 'RUN-1', producedBy: 'GIS-01', by: 'x', at: new Date().toISOString(), machine: 'GIS-01', toolVersion: '0.3.1', tool: 'py.run', workspace: '-', version: '-', loadedCounts: {} };
+    const verdict = checkRunEvidence({ snapshot: { objectIds: [], globalIds: [], attributes: [], geometry: {} } }, rec, [{ uid: randomUUID(), runTag: 'RUN-1', producedBy: 'GIS-01', publishedBy: 'GIS-01', loadedCounts: {}, at: new Date().toISOString() }]);
+    expect(verdict.isEvidence).toBe(true);
+  });
+  it('says which setting to change when Python cannot start', async () => {
+    await expect(new PythonAdapter('Z:\\no\\python.exe').run(py('print(1)'), { workspace: '-', version: '-' })).rejects.toThrow(/GIS_AI_PYTHON/);
+  });
+  describe.skipIf(!existsSync(config.python))('with a real Python', () => {
+    it('returns printed output and save_result data, and reports a failing script with its output', async () => {
+      const ok = await new PythonAdapter().run(py('print("hi")\nsave_result({"n": 2 + 3})'), { workspace: '-', version: '-' });
+      expect(ok.data).toMatchObject({ exitCode: 0, result: { n: 5 } }); expect((ok.data as { output: string }).output).toContain('hi');
+      await expect(new PythonAdapter().run(py('raise SystemExit("boom")'), { workspace: '-', version: '-' })).rejects.toThrow(/exit code 1: boom/);
+    });
   });
 });
 

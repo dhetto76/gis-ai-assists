@@ -50,6 +50,19 @@ export const packs: DomainPack[] = [
     ],
   },
   {
+    id: 'python', name: 'Python', description: 'Run a plain Python script on a GIS machine for work that touches no GIS data.',
+    standingRules: [
+      'py.run is for work that does not open GIS data (parsing logs or CSVs, calculations, checking a config). Anything that reads or edits a feature class or table uses a gis.* tool.',
+      'py.run needs no workspace or version. It runs in its own run folder; it is not confined to the allowed folders, so the reviewer must read the script.',
+      'py.run always needs a person, who types REPAIR. It is never auto-approved.',
+    ],
+    denyFields: ['password', 'secret', 'token', 'connectionString'],
+    tools: [
+      { name: 'py.run', label: 'Run Python script', pack: 'python', mode: 'write', minVersion: '0.3.1', target: 'local',
+        parameters: z.object({ purpose: z.string().min(1).max(500), script: z.string().min(1).max(50_000) }).strict() },
+    ],
+  },
+  {
     id: 'gis-edit', name: 'GIS editing', description: 'Query and edit feature classes and tables with ArcGIS Pro on a GIS machine.',
     standingRules: [
       'Every query and edit runs on an explicit workspace (.sde or .gdb inside the allowed folders) and, for enterprise data, a named version.',

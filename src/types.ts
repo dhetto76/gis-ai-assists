@@ -5,6 +5,6 @@ export type Reply = { uid: string; format: 'sections' | 'legacy'; sections: Repl
 export type ActionRecord = { actionAid: string; state: string; note: string; at: string; by: string; machine: string; workspace?: string; version?: string; approval?: 'manual' | 'auto'; workspaceSource?: string; runTag?: string; runName?: string; loadedCounts?: Record<string, number>; transient?: boolean; tool?: string; result?: { outputs?: string[]; data?: unknown } };
 export type EvidenceVerdict = { runTag?: string; actionAid: string; isEvidence: boolean; checks: { name: string; ok: boolean; detail: string }[] };
 export type Request = { id: string; uid: string; pack: string; source: string; question: string; scopeTag?: string; state: string; waitingReason: string; createdBy: string; createdAt: string; machine: string; snapshot: Record<string, unknown> & { workspace?: string; version?: string; run?: { tag: string; scopeTag?: string } }; replies: Reply[]; actionRecords: ActionRecord[]; evidence: EvidenceVerdict[] };
-export type Tool = { name: string; label: string; pack: string; mode: 'read' | 'write'; minVersion: string; target?: 'gis' | 'files' };
+export type Tool = { name: string; label: string; pack: string; mode: 'read' | 'write'; minVersion: string; target?: 'gis' | 'files' | 'local' };
 export type Pack = { id: string; name: string; description: string; standingRules: string[]; tools: Tool[] };
 export type Health = { version: string; machine: string; user: string; relay: string; autoApprove: { enabled: boolean; tools: string[] } };

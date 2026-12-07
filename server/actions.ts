@@ -31,7 +31,9 @@ export const FILE_GDB_VERSION = 'file-gdb';
 export const isFileGdb = (workspace: string) => /\.gdb[\\/]?$/i.test(workspace.trim());
 /** Target recorded for file tools, which work on this machine's allowed folders, not a workspace. */
 export const FILES_TARGET: ExecTarget = { workspace: '-', version: '-' };
-export const needsWorkspace = (action: Action) => action.type === 'run' && findTool(action.tool)?.target !== 'files';
+/** Only GIS tools open a workspace; file tools and py.run need none. */
+export const toolNeedsWorkspace = (name: string) => { const tool = findTool(name); return !tool || (tool.target ?? 'gis') === 'gis'; };
+export const needsWorkspace = (action: Action) => action.type === 'run' && toolNeedsWorkspace(action.tool);
 
 /** Every query/run/fix carries an explicit workspace/version. Validates it against the action. */
 export function validateTarget(action: Action, input: unknown): ExecTarget {

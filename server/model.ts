@@ -95,6 +95,9 @@ export const RunRecordSchema = z.object({
 });
 export type RunRecord = z.infer<typeof RunRecordSchema>;
 
-/** target: 'gis' (default) runs on a chosen workspace/version; 'files' works on this machine's allowed folders and needs none. */
-export type ToolEntry = { name: string; label: string; pack: string; mode: 'read' | 'write'; minVersion: string; parameters: z.ZodType; requiredEntities?: (parameters: Record<string, unknown>) => string[]; target?: 'gis' | 'files' };
+/**
+ * target: 'gis' (default) runs on a chosen workspace/version. 'files' works on this machine's allowed folders and
+ * 'local' runs plain Python in its own run folder; neither needs a workspace.
+ */
+export type ToolEntry = { name: string; label: string; pack: string; mode: 'read' | 'write'; minVersion: string; parameters: z.ZodType; requiredEntities?: (parameters: Record<string, unknown>) => string[]; target?: 'gis' | 'files' | 'local' };
 export type DomainPack = { id: string; name: string; description: string; standingRules: string[]; denyFields: string[]; tools: ToolEntry[] };

@@ -27,7 +27,9 @@ Failed records with `transient: true` (for example ArcGIS "Product License has n
 
 ## 3. Propose actions
 
-Set `targetMachine` to the request's `machine` and `requiresVersion` to `0.3.0` for the tools below. `scope` is one line saying what the action does. `mode` must match the tool.
+**Pick the tool by what the question needs, not by the request's pack.** Only `gis.*` (and the older `qc.*`, `migration.*`, `gp.*`) tools open GIS data, and only they make the person choose a workspace and version at approval. A question that touches no feature class or table (a log, a CSV, a config file, a calculation, a general question) uses a file tool, `py.run`, or no action at all. Never propose a `gis.*` tool just because the request came from a GIS machine.
+
+Set `targetMachine` to the request's `machine` and `requiresVersion` to the tool's version: `0.3.1` for `py.run`, `0.3.0` for the others below. `scope` is one line saying what the action does. `mode` must match the tool.
 
 **Files** (`"type": "run"`, no workspace needed; only inside that machine's allowed folders, `GIS_AI_ALLOWED_FOLDERS`; full Windows paths):
 
@@ -36,6 +38,15 @@ Set `targetMachine` to the request's `machine` and `requiresVersion` to `0.3.0` 
 | `fs.list` | read | `path`, `depth` 1–3 (default 1) |
 | `fs.read` | read | `path`, `maxBytes` ≤ 100000 (default 32000). Text only. |
 | `fs.write` | write | `path`, `content`, `mode`: `create` (default, fails if the file exists) / `overwrite` / `append`. The original is backed up. |
+
+**Python without GIS data** (`"type": "run"`, no workspace needed, `requiresVersion` `0.3.1`):
+
+| tool | mode | parameters |
+|---|---|---|
+| `py.run` | write | `purpose` (one line), `script` (plain Python 3). Runs in its own run folder; `run_dir` and `save_result(obj)` are defined; `print` output is returned. |
+
+- Use `py.run` when a file tool is not enough and no GIS data is involved (parse a log, summarise a CSV, compute something). If the script would open a feature class or table, use `gis.script` instead.
+- It is not confined to the allowed folders: the person approving reads the script and types REPAIR. Keep it short and commented, and read files only under paths the request is about.
 
 **GIS data** (runs with ArcGIS Pro on the workspace/version chosen at approval: a `.sde` with a named version, or a `.gdb` with no version). `dataset` is a name inside the workspace (`Utilities.WaterMains`, `Pipes`) or a full path. `where` is SQL for that workspace.
 
@@ -61,7 +72,7 @@ Set `targetMachine` to the request's `machine` and `requiresVersion` to `0.3.0` 
 
 Also:
 
-- Every `run` action is executed with an explicit workspace/version that is chosen at approval. Never rely on a machine default.
+- Every GIS `run` action is executed with an explicit workspace/version that is chosen at approval. Never rely on a machine default. File tools and `py.run` need none.
 - **Attach only the first action.** When a later action depends on an earlier one (for example, a recheck after a repair), wait for the first result to come back, then add the next action with `"dependsOn": "<aid of the first>"`. A dependent action never starts until its dependency is Done, and it is cancelled if that dependency fails or is rejected.
 - Writes on enterprise data need a named, non-default version (a file geodatabase has none). Writes are never auto-approved.
 

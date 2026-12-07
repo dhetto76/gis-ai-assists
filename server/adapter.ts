@@ -86,7 +86,42 @@ export class FilesAdapter {
   }
 }
 
-const sidecar = path.join(path.dirname(fileURLToPath(import.meta.url)), 'arcpy', 'sidecar.py');
+const here = path.dirname(fileURLToPath(import.meta.url));
+const sidecar = path.join(here, 'arcpy', 'sidecar.py');
+const pyPrelude = path.join(here, 'python', 'prelude.py');
+
+/** Runs `python script` in `cwd`, killing it at `timeout`. Output keeps only the last 8000 characters. */
+function runPython(python: string, script: string, cwd: string, env: NodeJS.ProcessEnv, timeout: number) {
+  return new Promise<{ code: number | null; output: string; timedOut: boolean }>((resolve, reject) => {
+    const child = spawn(python, ['-X', 'utf8', script], { cwd, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }); let output = ''; let timedOut = false;
+    const timer = setTimeout(() => { timedOut = true; killTree(child); }, timeout);
+    child.stdout.on('data', (c) => { output = (output + c).slice(-8000); }); child.stderr.on('data', (c) => { output = (output + c).slice(-8000); });
+    child.on('error', (e) => { clearTimeout(timer); reject(new Error(`Could not start Python at ${python} (set GIS_AI_PYTHON in .env): ${e.message}`)); });
+    child.on('close', (code) => { clearTimeout(timer); resolve({ code, output, timedOut }); });
+  });
+}
+
+/** py.run: a plain Python script, run in its own run folder with no workspace. */
+export class PythonAdapter {
+  constructor(private python = config.python, private timeout = config.arcpy.timeout) {}
+  async run(action: Action & { type: 'run' }, target: ExecTarget, scopeTag?: string): Promise<RunResult> {
+    if (action.tool !== 'py.run') throw new Error(`${action.tool} is not a Python tool.`);
+    const p = action.parameters as { purpose: string; script: string };
+    const { runTag, runDir } = await newRun();
+    const scriptPath = path.join(runDir, 'script.py');
+    await writeFile(scriptPath, `${await readFile(pyPrelude, 'utf8')}\n# ---- AI-written script (approved by a person) ----\n${p.script}\n`);
+    const outcome = await runPython(this.python, scriptPath, runDir, { ...process.env, GIS_AI_RUN_DIR: runDir, PYTHONIOENCODING: 'utf-8' }, this.timeout);
+    await writeFile(path.join(runDir, 'script.log'), outcome.output);
+    const text = await readFile(path.join(runDir, 'result.json'), 'utf8').catch(() => undefined);
+    let result: unknown = text;
+    if (text !== undefined) { try { result = JSON.parse(text); } catch { result = text.slice(0, 20_000); } }
+    const data = { purpose: p.purpose, exitCode: outcome.code, output: outcome.output, result };
+    if (outcome.timedOut) throw new RunError(`The script was stopped at the ${Math.round(this.timeout / 60000)} minute limit.`, data);
+    if (outcome.code !== 0) throw new RunError(`The script stopped with exit code ${outcome.code}: ${outcome.output.trim().split(/\r?\n/).at(-1) || 'no output'}`, data);
+    const report = await finishRun(runTag, runDir, target, scopeTag, {}, data);
+    return { runTag, runDir, outputs: [report], loadedCounts: {}, producedBy: config.machine, lastLogLine: `py.run finished: ${p.purpose}`, data };
+  }
+}
 const datasetParams: Record<string, string[]> = { 'gis.query': ['dataset'], 'gis.update': ['dataset'], 'gis.calculate': ['dataset'], 'gis.delete': ['dataset'], 'gis.append': ['source', 'target'] };
 
 /** gis.* tools: run by server/arcpy/sidecar.py with ArcGIS Pro's Python. */
@@ -130,12 +165,13 @@ export class ArcpyAdapter {
   }
 }
 
-/** Sends each action to the adapter for its tool: fs.* to files, gis.* to ArcGIS Pro, the rest to the mock. */
+/** Sends each action to the adapter for its tool: fs.* to files, py.* to Python, gis.* to ArcGIS Pro, the rest to the mock. */
 export class RoutingAdapter implements GisAdapter {
-  constructor(private mock = new MockArcGisAdapter(), private files = new FilesAdapter(), private arcpy = new ArcpyAdapter()) {}
+  constructor(private mock = new MockArcGisAdapter(), private files = new FilesAdapter(), private arcpy = new ArcpyAdapter(), private python = new PythonAdapter()) {}
   capture(source: string, input: Record<string, unknown>) { return this.mock.capture(source, input); }
   run(action: Action, target: ExecTarget, scopeTag?: string): Promise<RunResult> {
     if (action.type === 'run' && action.tool.startsWith('fs.')) return this.files.run(action, target, scopeTag);
+    if (action.type === 'run' && action.tool.startsWith('py.')) return this.python.run(action, target, scopeTag);
     if (action.type === 'run' && action.tool.startsWith('gis.')) return this.arcpy.run(action, target, scopeTag);
     return this.mock.run(action, target, scopeTag);
   }

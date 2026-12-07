@@ -8,7 +8,7 @@ export const config = {
   port: asInt(process.env.PORT, 4310),
   machine: process.env.GIS_MACHINE_ID || 'GIS-01',
   user: process.env.GIS_USER || process.env.USERNAME || 'Analyst',
-  version: '0.3.0',
+  version: '0.3.1',
   /** Full path of the Git executable used for every Git command. */
   git: process.env.GIS_AI_GIT || 'C:\\Apps\\PortableGit\\bin\\git.exe',
   dataDir: path.resolve(process.env.GIS_AI_DATA_DIR || './data'),
@@ -27,6 +27,8 @@ export const config = {
   allowedFolders: asList(process.env.GIS_AI_ALLOWED_FOLDERS, ';').map((f) => path.resolve(f)),
   /** ArcGIS Pro's Python, used to run gis.* actions on this machine. */
   arcpy: { python: process.env.GIS_AI_ARCPY_PYTHON || 'C:\\Program Files\\ArcGIS\\Pro\\bin\\Python\\envs\\arcgispro-py3\\python.exe', timeout: asInt(process.env.GIS_AI_ARCPY_TIMEOUT_MS, 1_800_000) },
+  /** Python used for py.run (plain Python, no workspace). Defaults to ArcGIS Pro's Python, which every GIS machine has. */
+  python: process.env.GIS_AI_PYTHON || process.env.GIS_AI_ARCPY_PYTHON || 'C:\\Program Files\\ArcGIS\\Pro\\bin\\Python\\envs\\arcgispro-py3\\python.exe',
   host: { command: process.env.GIS_AI_HOST_COMMAND || 'claude', args: (process.env.GIS_AI_HOST_ARGS || '-p,/gis-ai-inbox').split(','), timeout: asInt(process.env.GIS_AI_ROUND_TIMEOUT_MS, 3_600_000),
     /**
      * Passed as --allowedTools: the only things the unattended round may do without a person. Given on the

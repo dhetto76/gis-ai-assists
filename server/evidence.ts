@@ -19,6 +19,7 @@ export function checkRunEvidence(request: Pick<Request, 'snapshot'>, record: Act
   const fileGdb = record.version === FILE_GDB_VERSION;
 
   if (tool?.target === 'files') checks.push({ name: 'workspace', ok: true, detail: `File tool: works on ${record.machine}'s allowed folders, not a workspace.` });
+  else if (tool?.target === 'local') checks.push({ name: 'workspace', ok: true, detail: `${tool.name} opens no GIS workspace; it ran on ${record.machine}.` });
   else if (fileGdb && record.workspace) checks.push(want.workspace && !same(want.workspace, record.workspace)
     ? { name: 'workspace', ok: false, detail: `Run used file geodatabase ${record.workspace}; the requester is on ${want.workspace}.` }
     : { name: 'workspace', ok: true, detail: `File geodatabase ${record.workspace}${want.workspace ? ' matches the requester' : ''}.` });
@@ -29,7 +30,7 @@ export function checkRunEvidence(request: Pick<Request, 'snapshot'>, record: Act
   else checks.push({ name: 'workspace', ok: true, detail: `${record.workspace} @ ${record.version} matches the requester.` });
 
   const counts = record.loadedCounts;
-  const needsCounts = !tool || tool.target !== 'files' && !!tool.requiredEntities;
+  const needsCounts = !tool || (tool.target ?? 'gis') === 'gis' && !!tool.requiredEntities;
   if (!needsCounts) checks.push({ name: 'loaded-counts', ok: true, detail: `${record.tool} loads no GIS features.` });
   else if (tool?.name === 'gis.script' && counts && !Object.keys(counts).length) checks.push({ name: 'loaded-counts', ok: true, detail: 'The script named no datasets to count.' });
   else if (!counts || !Object.keys(counts).length) checks.push({ name: 'loaded-counts', ok: false, detail: 'Run has no loaded-feature counts.' });

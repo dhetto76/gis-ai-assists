@@ -64,6 +64,7 @@ GIS_AI_AUTO_APPROVE_TOOLS=qc.inspect,qc.recheck,gp.describe,migration.validate,m
 | `fs.write` | Create, overwrite or append a text file | Person types REPAIR; original copied to the run folder first |
 | `gis.query` | Count, schema and rows of a feature class/table | Explicit workspace/version; empty scope stops |
 | `gis.update`, `gis.calculate`, `gis.delete`, `gis.append` | Edit with ArcGIS Pro (arcpy) | Person types REPAIR; DEFAULT/production blocked; stops unchanged unless the `where` matches `expectedCount` rows; matched rows saved to `before.json` and a file geodatabase copied before the edit |
+| `py.run` | Runs an AI-written plain Python script (no GIS data) | No workspace or version asked for. Person types REPAIR after reading the script; never auto-approved; runs in its own run folder with `GIS_AI_PYTHON` (default: ArcGIS Pro's Python). **Not confined to the allowed folders: the review is the safeguard.** |
 | `gis.script` | Runs an AI-written arcpy script | Person types REPAIR after reading the full script in the app; file geodatabase copied first. **This is code execution on the GIS machine: the review is the safeguard.** |
 
 Enterprise data: the workspace is a `.sde` connection file and the version a named, non-default version (edits go through `ChangeVersion`, traditional versioning). File geodatabase: the workspace is the `.gdb` and the version is left empty. Backups live in `runs/<run tag>/` on the GIS machine.
