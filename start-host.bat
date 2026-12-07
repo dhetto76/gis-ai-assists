@@ -6,7 +6,7 @@ cd /d "%~dp0"
 title GIS AI Assist - HOST (AI Host)
 echo === GIS AI Assist: HOST (AI Host) ===
 
-call scripts\setup-common.cmd || goto :fail
+call scripts\setup-common.cmd host || goto :fail
 
 rem --- Claude Code command line ----------------------------------------------------------------
 where claude >nul 2>&1 && goto :claude_ok

@@ -19,10 +19,17 @@ if not exist .env (
   echo [OK] Created .env for machine %COMPUTERNAME%, user %USERNAME%. Edit it later if you need other values.
 )
 
-rem --- Git: always called by full path. GIS_AI_GIT in .env overrides the default. ----------------
-set "GIT=C:\Apps\PortableGit\bin\git.exe"
+rem --- Git: always called by full path, saved as GIS_AI_GIT in .env so the app uses the same one. -----
+rem Usage: setup-common.cmd remote   (GIS machine: PortableGit at C:\Apps\PortableGit\bin\git.exe)
+rem        setup-common.cmd host     (AI Host: the Git installed on this machine, found on PATH)
+set "GIT="
 for /f "tokens=1,* delims==" %%a in ('findstr /b /c:"GIS_AI_GIT=" .env') do set "GIT=%%b"
+if defined GIT if not exist "%GIT%" set "GIT="
+if not defined GIT if /i "%~1"=="remote" set "GIT=C:\Apps\PortableGit\bin\git.exe"
+if not defined GIT for /f "delims=" %%g in ('where git.exe 2^>nul') do if not defined GIT set "GIT=%%g"
+if not defined GIT (echo [X] Git was not found on this machine. Install Git from https://git-scm.com, or set GIS_AI_GIT in .env to the full path of git.exe. & exit /b 1)
 if not exist "%GIT%" (echo [X] Git was not found at "%GIT%". Install PortableGit there, or set GIS_AI_GIT in .env to the full path of git.exe. & exit /b 1)
+powershell -NoProfile -Command "$l='GIS_AI_GIT='+$env:GIT; $c=@(Get-Content .env); if ($c -notcontains $l) { if ($c -match '^GIS_AI_GIT=') { $c = $c | ForEach-Object { if ($_ -like 'GIS_AI_GIT=*') { $l } else { $_ } } } else { $c += $l }; Set-Content .env $c -Encoding ascii }"
 echo [OK] Using Git at %GIT%
 
 rem --- Shared data repo (private) --------------------------------------------------------------

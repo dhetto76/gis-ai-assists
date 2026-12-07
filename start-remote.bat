@@ -6,7 +6,7 @@ cd /d "%~dp0"
 title GIS AI Assist - REMOTE (GIS machine)
 echo === GIS AI Assist: REMOTE (GIS machine) ===
 
-call scripts\setup-common.cmd || goto :fail
+call scripts\setup-common.cmd remote || goto :fail
 
 echo [..] Building the app...
 call npm run build >nul || (echo [X] Build failed. Run "npm run build" to see why. & goto :fail)
