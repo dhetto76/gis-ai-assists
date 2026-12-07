@@ -7,4 +7,5 @@ export type EvidenceVerdict = { runTag?: string; actionAid: string; isEvidence: 
 export type Request = { id: string; uid: string; pack: string; source: string; question: string; scopeTag?: string; state: string; waitingReason: string; createdBy: string; createdAt: string; machine: string; snapshot: Record<string, unknown> & { workspace?: string; version?: string; run?: { tag: string; scopeTag?: string } }; replies: Reply[]; actionRecords: ActionRecord[]; evidence: EvidenceVerdict[] };
 export type Tool = { name: string; label: string; pack: string; mode: 'read' | 'write'; minVersion: string; target?: 'gis' | 'files' | 'local' };
 export type Pack = { id: string; name: string; description: string; standingRules: string[]; tools: Tool[] };
-export type Health = { version: string; machine: string; user: string; relay: string; autoApprove: { enabled: boolean; tools: string[] } };
+export type Release = { version: string; tag: string; commit: string; summary: string; notes: string; requestId?: string; at: string };
+export type Health = { version: string; machine: string; user: string; relay: string; autoApprove: { enabled: boolean; tools: string[] }; release?: Release };

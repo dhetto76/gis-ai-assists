@@ -8,7 +8,7 @@ export const config = {
   port: asInt(process.env.PORT, 4310),
   machine: process.env.GIS_MACHINE_ID || 'GIS-01',
   user: process.env.GIS_USER || process.env.USERNAME || 'Analyst',
-  version: '0.3.1',
+  version: '0.4.0',
   /** Full path of the Git executable used for every Git command. */
   git: process.env.GIS_AI_GIT || 'C:\\Apps\\PortableGit\\bin\\git.exe',
   dataDir: path.resolve(process.env.GIS_AI_DATA_DIR || './data'),
@@ -34,5 +34,15 @@ export const config = {
      * Passed as --allowedTools: the only things the unattended round may do without a person. Given on the
      * command line because a project's .claude/settings.json is ignored until the folder is trusted interactively.
      */
-    allowedTools: asList(process.env.GIS_AI_HOST_ALLOWED_TOOLS || 'Bash(npm run cli -- inbox),Bash(npm run cli -- evidence *),Bash(npm run cli -- reply *),Edit(/logs/replies/**)') },
+    allowedTools: asList(process.env.GIS_AI_HOST_ALLOWED_TOOLS || 'Bash(npm run cli -- inbox),Bash(npm run cli -- evidence *),Bash(npm run cli -- reply *),Edit(/logs/replies/**),Edit(/logs/develop/**)'),
+    /** Before each round the host fast-forwards its own code to origin/main and restarts if it changed (only when on main with no local edits). */
+    autoPull: asBool(process.env.GIS_AI_HOST_AUTO_PULL, true) },
+  /**
+   * Development rounds: when the inbox round asks for new functionality (logs/develop/<id>.json), the host builds it
+   * in a separate worktree, tests and builds it itself, then tags and pushes a release to main. A person still
+   * approves installing it on each machine.
+   */
+  develop: { enabled: asBool(process.env.GIS_AI_DEVELOP, true), timeout: asInt(process.env.GIS_AI_DEVELOP_TIMEOUT_MS, 3_600_000), branch: process.env.GIS_AI_RELEASE_BRANCH || 'main',
+    /** What the development round may do, inside its worktree only. No git commit/push, no npm install: the host does those. */
+    allowedTools: asList(process.env.GIS_AI_DEVELOP_ALLOWED_TOOLS || 'Read,Glob,Grep,Edit(/**),Bash(npm test),Bash(npm run test*),Bash(npm run build),Bash(npx tsc *),Bash(npx vitest *),Bash(git diff*),Bash(git status*),Bash(git log*)') },
 };

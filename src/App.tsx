@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Activity, Bot, Check, ChevronLeft, CircleAlert, Clock3, CornerDownRight, Filter, Layers3, Map, MessageSquarePlus, Radio, RefreshCw, RotateCcw, Search, Send, ShieldCheck, Sparkles, X } from 'lucide-react';
 import { api } from './api';
-import type { Action, ActionRecord, Health, Pack, Reply, Request, Tool } from './types';
+import type { Action, ActionRecord, Health, Pack, Release, Reply, Request, Tool } from './types';
 
 const stateMeta: Record<string, { label: string; tone: string }> = {
   'waiting-ai': { label: 'Waiting for AI', tone: 'violet' }, 'waiting-user': { label: 'Waiting for you', tone: 'amber' }, running: { label: 'Running', tone: 'blue' }, answered: { label: 'Answered', tone: 'green' }, closed: { label: 'Closed', tone: 'slate' },
@@ -15,7 +15,7 @@ export function App() {
   const [loading, setLoading] = useState(true); const [toast, setToast] = useState(''); const [flash, setFlash] = useState<Flash>();
   const notify = useCallback((m: string) => { setToast(m); setTimeout(() => setToast(''), 2600); }, []);
   const refresh = useCallback(async () => { try { const [r, p, h] = await Promise.all([api.requests(), api.packs(), api.health()]); setRequests(r); setPacks(p); setHealth(h); setSelected((s) => s ?? r[0]?.uid); } finally { setLoading(false); } }, []);
-  useEffect(() => { void refresh(); const events = new EventSource('/api/events'); events.addEventListener('change', () => { void refresh(); notify('Activity updated'); }); return () => events.close(); }, [refresh, notify]);
+  useEffect(() => { void refresh(); const events = new EventSource('/api/events'); events.addEventListener('change', () => { void refresh(); notify('Activity updated'); }); events.addEventListener('ready', () => void refresh()); return () => events.close(); }, [refresh, notify]);
 
   const machines = useMemo(() => [...new Set(requests.map((r) => r.machine))].sort(), [requests]);
   const matches = useCallback((r: Request, q = query, s = stateFilter, m = machineFilter) => (s === 'all' || r.state === s) && (m === 'all' || r.machine === m) && `${r.id} ${r.question} ${r.pack} ${scopeOf(r) || ''}`.toLowerCase().includes(q.toLowerCase()), [query, stateFilter, machineFilter]);
@@ -41,6 +41,7 @@ export function App() {
     <main>
       <header><div><h1>Requests</h1><p>Every question, answer, and approved GIS action in one place.</p></div>
         <div className="head-actions"><button className="latest-button" disabled={!latestOverall} onClick={openLatest} title={latestOverall ? `${latestOverall.request.id} · ${formatDate(latestOverall.reply.at)}` : 'No replies yet'}><CornerDownRight size={16}/> Latest reply</button><button className="icon-button" onClick={() => void refresh()} title="Refresh"><RefreshCw size={18}/></button></div></header>
+      {health.release && <UpdateBanner release={health.release} current={health.version} notify={notify}/>}
       <section className="stat-strip">
         <Stat icon={<Bot/>} value={counts.ai} label="Waiting for AI" tone="violet"/><Stat icon={<Clock3/>} value={counts.you} label="Waiting for you" tone="amber"/><Stat icon={<Activity/>} value={counts.running} label="Running now" tone="blue"/><div className="relay-card"><span className="pulse"/><div><b>Delivery active</b><small>{health.relay === 'connected' ? 'Replies arrive by push' : 'Using 3-minute fallback sync'}</small></div></div>
       </section>
@@ -126,10 +127,11 @@ function ActionCard({ request, action, tool, notify }: { request: Request; actio
   const [form, setForm] = useState<{ workspace: string; version: string; confirmation: string }>();
   const [busy, setBusy] = useState(false); const [error, setError] = useState('');
   const startApprove = () => setForm({ workspace: record?.workspace || String(request.snapshot.workspace || lastTarget?.workspace || ''), version: record?.version || String(request.snapshot.version || lastTarget?.version || ''), confirmation: '' });
-  const approve = async () => { if (!form) return; setBusy(true); setError(''); try { await api.approve(request.uid, action.aid, { workspace: form.workspace, version: form.version }, form.confirmation); setForm(undefined); notify('Action completed and result sent to AI'); } catch (e) { setError(e instanceof Error ? e.message : 'Could not run action'); } finally { setBusy(false); } };
+  const approve = async () => { if (!form) return; setBusy(true); setError(''); try { await api.approve(request.uid, action.aid, { workspace: form.workspace, version: form.version }, form.confirmation); setForm(undefined); notify(action.type === 'update' ? `Installed ${action.version}. The app is restarting…` : 'Action completed and result sent to AI'); } catch (e) { setError(e instanceof Error ? e.message : 'Could not run action'); } finally { setBusy(false); } };
   const reject = async () => { const reason = prompt('Why are you rejecting this action?') || ''; if (!reason) return; setBusy(true); try { await api.reject(request.uid, action.aid, reason); notify('Action rejected'); } catch (e) { setError(e instanceof Error ? e.message : 'Could not reject action'); } finally { setBusy(false); } };
   const verdict = request.evidence.filter((v) => v.actionAid === action.aid).at(-1);
   const needsTarget = action.type === 'run' && (tool?.target ?? 'gis') === 'gis';
+  const confirmWord = action.type === 'update' ? 'UPDATE' : action.mode === 'write' ? 'REPAIR' : '';
   const fileGdb = !!form && /\.gdb[\\/]?$/i.test(form.workspace.trim()); const versionMissing = needsTarget && !!form && !form.version.trim() && !fileGdb;
   return <div className={`action-card ${action.mode}`}>
     <div className="action-head"><div className="action-icon"><Activity size={18}/></div><div><small>{action.aid} · PROPOSED {action.mode.toUpperCase()} ACTION</small><b>{action.type === 'run' ? action.tool : `Update to ${action.version}`}</b></div>{record && <span className={`record-state ${record.state}`}>{retry ? 'transient error' : record.state}</span>}</div>
@@ -139,12 +141,12 @@ function ActionCard({ request, action, tool, notify }: { request: Request; actio
     {record && <RecordDetail record={record} scopeTag={scopeOf(request)}/>}
     {verdict && <div className={`verdict ${verdict.isEvidence ? 'ok' : 'bad'}`}><b>{verdict.isEvidence ? 'Usable as evidence' : 'Not evidence'}</b>{verdict.checks.map((c) => <span key={c.name} className={c.ok ? 'ok' : 'bad'} title={c.detail}>{c.ok ? '✓' : '✗'} {c.name}{c.ok ? '' : `: ${c.detail}`}</span>)}</div>}
     {canAct && waitingOn && <p className="waits"><Clock3 size={13}/> {waitingOn}. It cannot start until that action is Done.</p>}
-    {canAct && !waitingOn && !form && <div className="action-buttons">{!retry && <button className="reject" disabled={busy} onClick={reject}><X size={16}/> Reject</button>}<button className="approve" disabled={busy} onClick={startApprove}>{retry ? <><RotateCcw size={16}/> Retry</> : <><Check size={16}/>{action.mode === 'write' ? 'Approve repair' : 'Approve & run'}</>}</button></div>}
+    {canAct && !waitingOn && !form && <div className="action-buttons">{!retry && <button className="reject" disabled={busy} onClick={reject}><X size={16}/> Reject</button>}<button className="approve" disabled={busy} onClick={startApprove}>{retry ? <><RotateCcw size={16}/> Retry</> : <><Check size={16}/>{action.type === 'update' ? 'Install update' : action.mode === 'write' ? 'Approve repair' : 'Approve & run'}</>}</button></div>}
     {canAct && !waitingOn && form && <div className="approve-form">
       {needsTarget && <div className="form-grid"><label>Workspace<input value={form.workspace} onChange={(e) => setForm({ ...form, workspace: e.target.value })} placeholder="Connection / geodatabase" required/></label><label>Version{fileGdb && <span> not needed for a file geodatabase</span>}<input value={form.version} onChange={(e) => setForm({ ...form, version: e.target.value })} placeholder={fileGdb ? 'File geodatabase: leave empty' : 'Your editing version'} required={!fileGdb}/></label></div>}
       {needsTarget && form.version && request.snapshot.version && form.version !== request.snapshot.version && <p className="form-warn"><CircleAlert size={13}/> The requester is on {String(request.snapshot.version)}; a run on another version will not count as evidence.</p>}
-      {action.mode === 'write' && <label>Type REPAIR to approve a write<input value={form.confirmation} onChange={(e) => setForm({ ...form, confirmation: e.target.value })}/></label>}
-      <div className="action-buttons"><button className="reject" disabled={busy} onClick={() => setForm(undefined)}>Cancel</button><button className="approve" disabled={busy || (needsTarget && (!form.workspace.trim() || versionMissing)) || (action.mode === 'write' && form.confirmation !== 'REPAIR')} onClick={() => void approve()}><Check size={16}/>{busy ? 'Running…' : !needsTarget ? `Run on ${action.targetMachine}` : `Run on ${form.version || (fileGdb ? 'file geodatabase' : '…')}`}</button></div>
+      {confirmWord && <label>{action.type === 'update' ? `Type UPDATE to install ${action.version} and restart the app` : 'Type REPAIR to approve a write'}<input value={form.confirmation} onChange={(e) => setForm({ ...form, confirmation: e.target.value })}/></label>}
+      <div className="action-buttons"><button className="reject" disabled={busy} onClick={() => setForm(undefined)}>Cancel</button><button className="approve" disabled={busy || (needsTarget && (!form.workspace.trim() || versionMissing)) || (!!confirmWord && form.confirmation !== confirmWord)} onClick={() => void approve()}><Check size={16}/>{busy ? (action.type === 'update' ? 'Installing…' : 'Running…') : action.type === 'update' ? 'Install and restart' : !needsTarget ? `Run on ${action.targetMachine}` : `Run on ${form.version || (fileGdb ? 'file geodatabase' : '…')}`}</button></div>
     </div>}
     {error && <p className="form-error"><CircleAlert size={15}/>{error}</p>}
   </div>;
@@ -170,6 +172,21 @@ function ActionParameters({ action, tool }: { action: Action; tool?: Tool }) {
     {Object.keys(rest).length > 0 && <pre>{JSON.stringify(rest, null, 2)}</pre>}
     {typeof script === 'string' && <><small>Script (runs with ArcGIS Pro's Python on {action.targetMachine})</small><pre className="script">{script}</pre></>}
   </details>;
+}
+
+/** A newer release exists: install it here after typing UPDATE. The app restarts on the new version. */
+function UpdateBanner({ release, current, notify }: { release: Release; current: string; notify: (s: string) => void }) {
+  const [busy, setBusy] = useState(false); const [error, setError] = useState('');
+  const install = async () => {
+    const word = prompt(`Install version ${release.version} on this machine? The app restarts in about a minute.
+
+${release.summary}
+
+Type UPDATE to install.`); if (word === null) return;
+    setBusy(true); setError('');
+    try { await api.install(release.version, word.trim()); notify(`Installed ${release.version}. The app is restarting…`); } catch (e) { setError(e instanceof Error ? e.message : 'Could not install the update'); setBusy(false); }
+  };
+  return <div className="update-banner"><Sparkles size={16}/><div><b>Version {release.version} is available</b> <small>(this machine: {current}{release.requestId ? ` · built for ${release.requestId}` : ''})</small><p>{release.summary}</p>{error && <p className="form-error"><CircleAlert size={13}/>{error}</p>}</div><button disabled={busy} onClick={() => void install()}>{busy ? 'Installing…' : 'Install update'}</button></div>;
 }
 
 function KeyValue({ label, value }: { label: string; value: string }) { return <div className="key-value"><small>{label}</small><span>{value}</span></div>; }

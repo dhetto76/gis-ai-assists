@@ -6,6 +6,8 @@ import { store } from './store.js';
 import { subscribe, publish } from './relay.js';
 import { syncData } from './git-sync.js';
 import { resolveHostCommand, killTree } from './host-command.js';
+import { pullOwnCode, restartApp } from './self-update.js';
+import { runDevelopTasks } from './develop.js';
 
 const logDir = path.resolve('logs'); const rawDir = path.join(logDir, 'raw'); const lockPath = path.resolve('server/.ai-host.lock');
 await mkdir(rawDir, { recursive: true });
@@ -15,7 +17,7 @@ async function staleLock() {
   if (!pid) return true;
   try { process.kill(pid, 0); return false; } catch (e) { return (e as NodeJS.ErrnoException).code === 'ESRCH'; }
 }
-let lock;
+let lock: Awaited<ReturnType<typeof open>>;
 try { lock = await open(lockPath, 'wx'); }
 catch {
   if (!(await staleLock())) { console.error(`AI Host is already running (process ${(await readFile(lockPath, 'utf8')).split('\n')[0]}).`); process.exit(1); }
@@ -39,6 +41,10 @@ async function waitingCount() { return (await store.view()).filter((r) => r.stat
 async function round(trigger: string) {
   if (running) { pending = true; return; } running = true;
   try {
+    if (config.host.autoPull) {
+      const own = await pullOwnCode(); if (own.note) await log(own.note);
+      if (own.changed) { await lock.close(); await unlink(lockPath).catch(() => {}); await restartApp('AI Host code was updated.'); }
+    }
     await sync(`AI host sync (${config.machine})`);
     const count = await waitingCount(); await log(`${trigger}: inbox contains ${count} request${count === 1 ? '' : 's'} waiting for AI.`); if (!count) return;
     const stamp = new Date().toISOString().replace(/[:.]/g, '-'); const rawPath = path.join(rawDir, `${stamp}.jsonl`); const started = Date.now();
@@ -49,6 +55,8 @@ async function round(trigger: string) {
     child.stdout.on('data', (chunk) => { raw += chunk; void writeFile(rawPath, raw); }); child.stderr.on('data', (chunk) => { raw += chunk; void writeFile(rawPath, raw); });
     const result = await new Promise<{ code: number | null; timedOut: boolean }>((resolve) => { let timedOut = false; const timer = setTimeout(() => { timedOut = true; killTree(child); }, config.host.timeout); child.on('close', (code) => { clearTimeout(timer); resolve({ code, timedOut }); }); child.on('error', (error) => { clearTimeout(timer); void log(`Could not start AI command: ${error.message}`); resolve({ code: -1, timedOut: false }); }); });
     await log(result.timedOut ? `Round stopped at the ${Math.round(config.host.timeout / 60000)} minute limit.` : `Round finished in ${Math.round((Date.now() - started) / 1000)}s with exit code ${result.code}.`);
+    const built = await runDevelopTasks(log);
+    if (built.length) await log(`Development: ${built.map((o) => o.status === 'released' ? `released ${o.version}` : o.status).join(', ')}.`);
     await sync(`AI replies (${config.machine})`); // push the replies before signalling, so the signal never arrives first
     if (result.code === 0) { await publish('ai-reply'); await log('Reply signal sent.'); }
   } catch (error) { await log(`Round failed: ${error instanceof Error ? error.message : error}`); }

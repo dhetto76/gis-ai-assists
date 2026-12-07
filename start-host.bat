@@ -21,9 +21,13 @@ call claude
 :claude_ok
 echo [OK] Claude Code found.
 
+if exist server\.restart del server\.restart
+:run
 echo [OK] Starting the AI Host. Keep this window open.
 echo      It checks for new requests every few minutes, or at once when the relay is on.
 call npm run ai-host
+rem The host leaves server\.restart when it has pulled new code: start it again on that code.
+if exist server\.restart (del server\.restart & echo [OK] AI Host code updated. Restarting... & goto :run)
 echo.
 echo The AI Host stopped.
 pause

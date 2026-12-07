@@ -8,6 +8,7 @@ echo === GIS AI Assist: REMOTE (GIS machine) ===
 
 call scripts\setup-common.cmd remote || goto :fail
 
+if exist server\.restart del server\.restart
 echo [..] Building the app...
 call npm run build >nul || (echo [X] Build failed. Run "npm run build" to see why. & goto :fail)
 
@@ -16,7 +17,11 @@ for /f "tokens=1,* delims==" %%a in ('findstr /b /c:"PORT=" .env') do set "PORT=
 echo [OK] Starting. The app opens at http://localhost:%PORT% in a few seconds.
 echo      Keep this window open: it sends requests to the AI and runs approved actions.
 start "" cmd /c "timeout /t 6 >nul & start http://localhost:%PORT%"
+:run
 call npm start
+rem The app leaves server\.restart after installing an update (already built): start it again on the new version.
+rem The open browser page reconnects by itself.
+if exist server\.restart (del server\.restart & echo [OK] Update installed. Restarting the app... & goto :run)
 echo.
 echo The app stopped.
 pause

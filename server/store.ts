@@ -3,13 +3,13 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { config } from './config.js';
 import { checkRunEvidence } from './evidence.js';
-import { ActionRecordSchema, ReplySchema, RequestSchema, RunRecordSchema, type ActionRecord, type Reply, type Request, type RunRecord } from './model.js';
+import { ActionRecordSchema, ReleaseSchema, ReplySchema, RequestSchema, RunRecordSchema, type ActionRecord, type Release, type Reply, type Request, type RunRecord } from './model.js';
 
-type Collection = 'requests' | 'replies' | 'actions' | 'rounds' | 'runs';
+type Collection = 'requests' | 'replies' | 'actions' | 'rounds' | 'runs' | 'releases';
 
 export class FileStore {
   constructor(public root = config.dataDir) {}
-  async init() { await Promise.all(['requests', 'replies', 'actions', 'rounds', 'runs', 'screenshots'].map((p) => mkdir(path.join(this.root, p), { recursive: true }))); }
+  async init() { await Promise.all(['requests', 'replies', 'actions', 'rounds', 'runs', 'releases', 'screenshots'].map((p) => mkdir(path.join(this.root, p), { recursive: true }))); }
   private async listRaw(collection: Collection) {
     await this.init(); const dir = path.join(this.root, collection);
     const names = (await readdir(dir)).filter((n) => n.endsWith('.json')).sort();
@@ -19,6 +19,7 @@ export class FileStore {
   async replies(): Promise<Reply[]> { return (await this.listRaw('replies')).map((v) => ReplySchema.parse(v)); }
   async actionRecords(): Promise<ActionRecord[]> { return (await this.listRaw('actions')).map((v) => ActionRecordSchema.parse(v)); }
   async runs(): Promise<RunRecord[]> { return (await this.listRaw('runs')).map((v) => RunRecordSchema.parse(v)); }
+  async releases(): Promise<Release[]> { return (await this.listRaw('releases')).map((v) => ReleaseSchema.parse(v)); }
   async append(collection: Collection, record: Record<string, unknown>) {
     await this.init(); const stamp = new Date().toISOString().replace(/[:.]/g, '-'); const uid = String(record.uid || randomUUID());
     const target = path.join(this.root, collection, `${stamp}--${config.machine}--${uid}.json`);

@@ -69,6 +69,18 @@ GIS_AI_AUTO_APPROVE_TOOLS=qc.inspect,qc.recheck,gp.describe,migration.validate,m
 
 Enterprise data: the workspace is a `.sde` connection file and the version a named, non-default version (edits go through `ChangeVersion`, traditional versioning). File geodatabase: the workspace is the `.gdb` and the version is left empty. Backups live in `runs/<run tag>/` on the GIS machine.
 
+## New functionality: the app updates itself
+
+When a request needs something the app cannot do yet, the AI builds it and every machine can install it.
+
+1. **The inbox round** writes `logs/develop/<AI id>.json` (what to build) and tells the requester a new version is coming.
+2. **The AI host** checks out `origin/main` into a separate worktree (`<app folder>.develop`) and runs `/gis-ai-develop` there ([.claude/commands/gis-ai-develop.md](.claude/commands/gis-ai-develop.md)). That round may only edit files in the worktree and run tests and builds.
+3. **The host's own code** ([server/develop.ts](server/develop.ts)) refuses the change if it touches the release pipeline, the start scripts, the AI's permissions or the package list. Otherwise it sets the next version, runs `npm test` and `npm run build` itself, and only then commits, tags `v<version>` and pushes to `main`.
+4. **The request gets an "Update to <version>" action**, and every machine shows an *update available* banner. A person types **UPDATE**; the app fast-forwards to that tag, rebuilds and restarts (`start-remote.bat` relaunches it). If anything fails it rolls back to the previous version ([server/self-update.ts](server/self-update.ts)).
+5. **The AI host updates itself**: before each round it fast-forwards to `origin/main` and restarts, when it is on `main` with no local edits.
+
+Requirements: each machine's app folder is a Git clone of the app repository that can fetch from it, and the AI host can push to `main`. A machine on a version before 0.4.0 must be updated by hand once (pull, then restart with the new `start-*.bat`). Settings: `GIS_AI_DEVELOP=false` turns development rounds off; `GIS_AI_HOST_AUTO_PULL=false` stops the host updating itself; `GIS_AI_DEVELOP_TIMEOUT_MS` (default 60 min).
+
 ## Rules the core enforces
 
 | Rule | Where |

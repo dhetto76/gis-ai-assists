@@ -9,3 +9,4 @@ debug.log
 server/.ai-host.lock
 runs/
 data-old-*/
+server/.restart

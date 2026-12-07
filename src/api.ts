@@ -5,5 +5,6 @@ export const api = {
   create: (body: unknown) => json('/api/requests', { method: 'POST', body: JSON.stringify(body) }),
   approve: (uid: string, aid: string, target: { workspace: string; version: string }, confirmation = '') => json(`/api/requests/${uid}/actions/${aid}/approve`, { method: 'POST', body: JSON.stringify({ ...target, confirmation }) }),
   followUp: (uid: string, text: string) => json(`/api/requests/${uid}/messages`, { method: 'POST', body: JSON.stringify({ text }) }),
+  install: (version: string, confirmation: string) => json<{ from: string; to: string }>('/api/update', { method: 'POST', body: JSON.stringify({ version, confirmation }) }),
   reject: (uid: string, aid: string, reason: string) => json(`/api/requests/${uid}/actions/${aid}/reject`, { method: 'POST', body: JSON.stringify({ reason }) }),
 };

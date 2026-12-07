@@ -13,6 +13,8 @@ import { autoApproveSweep, cancelDependents, executeAction } from './runner.js';
 import { publishRuns } from './runs.js';
 import { syncData } from './git-sync.js';
 import { ReplySchema, RequestSchema, type Action } from './model.js';
+import { installRelease, restartApp } from './self-update.js';
+import { versionAtLeast } from './actions.js';
 
 const app = express(); const clients = new Set<express.Response>();
 app.use(cors()); app.use(express.json({ limit: '2mb' }));
@@ -37,7 +39,19 @@ async function runSync() {
 const emit = (event = 'change') => { broadcast(event); scheduleSync(); };
 const asyncRoute = (fn: express.RequestHandler): express.RequestHandler => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
-app.get('/api/health', (_req, res) => res.json({ ok: true, version: config.version, machine: config.machine, user: config.user, relay: config.relay.enabled ? 'connected' : 'fallback', host: 'unknown', autoApprove: config.autoApprove, sync: { enabled: config.gitSync.enabled, ...lastSync } }));
+/** The newest release this machine is not on yet, if any. */
+const availableRelease = async () => (await store.releases().catch(() => [])).filter((r) => !versionAtLeast(config.version, r.version)).sort((a, b) => versionAtLeast(a.version, b.version) ? -1 : 1)[0];
+/** After an update is installed: push the records first, so every machine sees it, then restart on the new code. */
+const restartAfterUpdate = (version: string) => setTimeout(() => void (async () => { if (config.gitSync.enabled) { clearTimeout(syncTimer); await runSync().catch(() => undefined); } await restartApp(`Updated to ${version}.`); })(), 500);
+app.get('/api/health', asyncRoute(async (_req, res) => res.json({ ok: true, release: await availableRelease(), version: config.version, machine: config.machine, user: config.user, relay: config.relay.enabled ? 'connected' : 'fallback', host: 'unknown', autoApprove: config.autoApprove, sync: { enabled: config.gitSync.enabled, ...lastSync } })));
+
+/** Installs a release from the 'Update available' banner. A person types UPDATE. */
+app.post('/api/update', asyncRoute(async (req, res) => {
+  if (req.body.confirmation !== 'UPDATE') return res.status(400).json({ error: 'Type UPDATE to install a new version.' });
+  const version = String(req.body.version || ''); const release = (await store.releases()).find((r) => r.version === version);
+  if (!release) return res.status(404).json({ error: `Release ${version} is not known on this machine yet.` });
+  const done = await installRelease(version); res.json(done); restartAfterUpdate(version);
+}));
 app.get('/api/packs', (_req, res) => res.json(packs.map((p) => ({ ...p, tools: p.tools.map(({ parameters: _parameters, requiredEntities: _required, ...tool }) => tool) }))));
 app.get('/api/requests', asyncRoute(async (_req, res) => res.json(await store.view())));
 app.get('/api/events', (req, res) => { res.set({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' }); res.flushHeaders(); res.write(`event: ready\ndata: {}\n\n`); clients.add(res); req.on('close', () => clients.delete(res)); });
@@ -83,7 +97,9 @@ app.post('/api/requests/:uid/actions/:aid/approve', asyncRoute(async (req, res) 
   const { request, action } = await findAction(String(req.params.uid), String(req.params.aid));
   if (!request) return res.status(404).json({ error: 'Request not found' }); if (!action) return res.status(404).json({ error: 'Action not found' });
   if (action.mode === 'write' && req.body.confirmation !== 'REPAIR') return res.status(400).json({ error: 'Type REPAIR to approve a writing action.' });
+  if (action.type === 'update' && req.body.confirmation !== 'UPDATE') return res.status(400).json({ error: 'Type UPDATE to install a new version of the app.' });
   const record = await executeAction(request, action, { workspace: req.body.workspace, version: req.body.version }, { approval: 'manual', workspaceSource: 'chosen' }, emit);
+  if (action.type === 'update' && record.state === 'done') restartAfterUpdate(action.version);
   void autoApproveSweep(emit);
   res.status(record.state === 'done' ? 200 : 500).json(record);
 }));

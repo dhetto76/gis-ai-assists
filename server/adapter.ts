@@ -7,6 +7,7 @@ import { assertScopeLoaded, EmptyScopeError, requiredEntities } from './actions.
 import { allowedPath, listFolder, readTextFile, writeTextFile } from './files.js';
 import { killTree } from './host-command.js';
 import { scrubSecrets } from './security.js';
+import { installRelease } from './self-update.js';
 import type { Action, ExecTarget } from './model.js';
 
 /** `data`: what the run found or changed, stored on the action record so the AI can read it. */
@@ -173,7 +174,13 @@ export class RoutingAdapter implements GisAdapter {
     if (action.type === 'run' && action.tool.startsWith('fs.')) return this.files.run(action, target, scopeTag);
     if (action.type === 'run' && action.tool.startsWith('py.')) return this.python.run(action, target, scopeTag);
     if (action.type === 'run' && action.tool.startsWith('gis.')) return this.arcpy.run(action, target, scopeTag);
+    if (action.type === 'update') return this.update(action.version);
     return this.mock.run(action, target, scopeTag);
+  }
+  /** Installs a release on this machine (git fast-forward to its tag, packages, build). The caller restarts the app. */
+  private async update(version: string): Promise<RunResult> {
+    const done = await installRelease(version);
+    return { runTag: '', runDir: '', outputs: [], loadedCounts: {}, producedBy: config.machine, lastLogLine: `Installed ${done.to} (was ${done.from}, commit ${done.commit.slice(0, 7)}). The app is restarting.`, data: done };
   }
 }
 

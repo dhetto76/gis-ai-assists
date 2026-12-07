@@ -95,6 +95,15 @@ export const RunRecordSchema = z.object({
 });
 export type RunRecord = z.infer<typeof RunRecordSchema>;
 
+/** A new app version built by the AI host, tested, tagged v<version> and pushed. Every machine sees it and may install it. */
+export const ReleaseSchema = z.object({
+  uid: z.string().uuid(), version: z.string().regex(/^\d+\.\d+\.\d+$/), tag: z.string(), commit: z.string(),
+  summary: z.string(), notes: z.string().default(''), files: z.array(z.string()).default([]),
+  requestUid: z.string().uuid().optional(), requestId: z.string().optional(),
+  by: z.string(), at: z.string().datetime(), machine: z.string(),
+});
+export type Release = z.infer<typeof ReleaseSchema>;
+
 /**
  * target: 'gis' (default) runs on a chosen workspace/version. 'files' works on this machine's allowed folders and
  * 'local' runs plain Python in its own run folder; neither needs a workspace.
