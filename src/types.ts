@@ -9,6 +9,7 @@ export type Tool = { name: string; label: string; pack: string; mode: 'read' | '
 export type Pack = { id: string; name: string; description: string; standingRules: string[]; tools: Tool[] };
 export type Release = { version: string; tag: string; commit: string; summary: string; notes: string; requestId?: string; at: string; by?: string };
 export type UpdateCheck = { current: string; release?: Release; checkedAt?: string; error?: string };
-export type AllowedFolders = { env: string[]; local: string[]; effective: string[]; drives: string[]; canEdit: boolean; machine: string; file: string };
+export type AutoApprove = { enabled: boolean; tools: string[]; source: 'app' | 'env'; eligible: { name: string; label: string; pack: string }[]; canEdit: boolean; machine: string; file: string; updatedAt?: string; updatedBy?: string };
+export type AllowedFolders ={ env: string[]; local: string[]; effective: string[]; drives: string[]; canEdit: boolean; machine: string; file: string };
 export type Health ={ version: string; machine: string; user: string; relay: string; autoApprove: { enabled: boolean; tools: string[] }; release?: Release; updateCheck?: { at?: string; error?: string }; /** How many folders file actions may use on this machine. */ allowedFolders?: number;
   /** What the AI host is doing, from its relay signals ('unknown' without the relay). */ host?: { state: 'idle' | 'answering' | 'building' | 'offline' | 'unknown'; since?: string } };

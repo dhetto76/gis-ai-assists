@@ -1,4 +1,5 @@
 import { config } from './config.js';
+import { autoApprove } from './auto-approve.js';
 import { actionRecord, dependentsToCancel, EmptyScopeError, FILES_TARGET, isTransientError, needsWorkspace, resolveAutoTarget, runName, startBlocker, validateAction, validateTarget } from './actions.js';
 import { adapter, capData, resultForRecord, RunError } from './adapter.js';
 import { publish } from './relay.js';
@@ -58,11 +59,11 @@ export async function cancelDependents(requestUid: string) {
  * resolved the action waits for a person. Dependent actions wait until their dependency is Done.
  */
 export async function autoApproveSweep(notify: () => void, log: (line: string) => void = console.log, tried = new Set<string>()): Promise<void> {
-  if (!config.autoApprove.enabled) return;
+  const settings = autoApprove.current(); if (!settings.enabled) return;
   const view = await store.view(); const allRecords = view.flatMap((r) => r.actionRecords);
   for (const request of view.filter((r) => r.state === 'waiting-user' || r.state === 'waiting-ai')) {
     for (const action of allActions(request)) {
-      if (action.targetMachine !== config.machine || action.mode !== 'read' || action.type !== 'run' || !config.autoApprove.tools.includes(action.tool)) continue;
+      if (action.targetMachine !== config.machine || action.mode !== 'read' || action.type !== 'run' || !settings.tools.includes(action.tool)) continue;
       const key = `${request.uid}/${action.aid}`; if (tried.has(key)) continue;
       if (request.actionRecords.some((r) => r.actionAid === action.aid)) continue; // auto never retries; a person does
       if (startBlocker(action, request.actionRecords)) continue;

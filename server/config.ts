@@ -19,7 +19,7 @@ export const config = {
   port: asInt(process.env.PORT, 4310),
   machine: process.env.GIS_MACHINE_ID || 'GIS-01',
   user: process.env.GIS_USER || process.env.USERNAME || 'Analyst',
-  version: '0.4.6',
+  version: '0.4.7',
   /** Full path of the Git executable used for every Git command. */
   git: process.env.GIS_AI_GIT || 'C:\\Apps\\PortableGit\\bin\\git.exe',
   dataDir,
@@ -31,8 +31,13 @@ export const config = {
   updateCheckInterval: asInt(process.env.GIS_AI_UPDATE_CHECK_MS, 6 * 3_600_000),
   /** Two-way Git sync of the data folder: every change is committed and pushed; the app also pulls on this interval. */
   gitSync: { enabled: asBool(process.env.GIS_AI_GIT_SYNC, true), interval: asInt(process.env.GIS_AI_DATA_SYNC_MS, 60_000) },
-  /** Read-only catalogue tools may run without a click. Writes always need a person. */
+  /**
+   * Read-only catalogue tools may run without a click. Writes always need a person. These are the starting values;
+   * once someone changes auto-approve in Settings, the choice saved in autoApproveFile is used instead (auto-approve.ts).
+   */
   autoApprove: { enabled: asBool(process.env.GIS_AI_AUTO_APPROVE), tools: asList(process.env.GIS_AI_AUTO_APPROVE_TOOLS || 'qc.inspect,qc.recheck,gp.describe,migration.validate,migration.reconcile,fs.list,fs.read,gis.query') },
+  /** Local file holding the auto-approve choice made in the app's Settings › Auto-approve. Never synced. */
+  autoApproveFile: path.resolve(process.env.GIS_AI_AUTO_APPROVE_FILE || './auto-approve.local'),
   /**
    * Folders on THIS machine that approved file and GIS actions may touch (semicolon-separated). Files are read and
    * written only inside them, and every gis.* workspace (.gdb / .sde) and dataset path must be inside them. Empty = none.

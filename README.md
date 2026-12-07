@@ -77,9 +77,11 @@ Folders can also be set in `.env` (shown read-only in the panel and added to the
 
 ```ini
 GIS_AI_ALLOWED_FOLDERS=D:\GISData;C:\Projects   # always allowed on this machine, in addition to the app's list (restart to change)
-GIS_AI_AUTO_APPROVE=true                        # optional: let reads run without a click
+GIS_AI_AUTO_APPROVE=true                        # optional starting value: let reads run without a click (Settings › Auto-approve overrides it)
 GIS_AI_AUTO_APPROVE_TOOLS=qc.inspect,qc.recheck,gp.describe,migration.validate,migration.reconcile,fs.list,fs.read,gis.query
 ```
+
+Auto-approve can also be turned on or off in the app: **Settings › Auto-approve** (click the machine name at the bottom of the sidebar). Pick which read-only tools it covers there; write tools are never offered. The choice is saved in `auto-approve.local` (`GIS_AI_AUTO_APPROVE_FILE`, git-ignored, never synced), applies at once, and wins over the two `.env` values above. Like allowed folders, only the app on that machine itself (localhost) can change it.
 
 | Tools | What they do | Safeguards |
 |---|---|---|
@@ -123,6 +125,7 @@ Requirements: each machine's app folder is a Git clone of the app repository tha
 - `server/ai-host.ts` + `server/git-sync.ts`: debounced, single-round unattended listener that always pulls first
 - `server/actions.ts`: target, version, catalogue, schema, workspace, ordering, and write-scope guards
 - `server/runner.ts`: the single execution path for manual and auto approval
+- `server/auto-approve.ts`: the auto-approve switch and tool list from Settings (local file, read-only tools only)
 - `server/adapter.ts`: GIS platform boundary. Routes `fs.*` to `server/files.ts` (allowed folders), `gis.*` to `server/arcpy/sidecar.py` (ArcGIS Pro), and the older QC/migration/geoprocessing tools to a safe mock
 - `server/runs.ts`, `server/evidence.ts`: run provenance and evidence checks
 - `server/trace.ts`: trace/check log format and strict evaluation

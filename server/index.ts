@@ -16,6 +16,7 @@ import { ReplySchema, RequestSchema, type Action, type Release } from './model.j
 import { installRelease, latestTagRelease, restartApp } from './self-update.js';
 import { versionAtLeast } from './actions.js';
 import { allowedFolders, isLocalUi, localDrives } from './allowed-folders.js';
+import { autoApprove } from './auto-approve.js';
 import { checkScreenshots, saveScreenshot, screenshotPath, SCREENSHOT_NAME } from './screenshots.js';
 
 const app = express(); const clients = new Set<express.Response>();
@@ -81,7 +82,7 @@ function hostStatus() {
 
 /** After an update is installed: push the records first, so every machine sees it, then restart on the new code. */
 const restartAfterUpdate = (version: string) => setTimeout(() => void (async () => { if (config.gitSync.enabled) { clearTimeout(syncTimer); await runSync().catch(() => undefined); } await restartApp(`Updated to ${version}.`); })(), 500);
-app.get('/api/health', asyncRoute(async (_req, res) => res.json({ ok: true, release: await availableRelease(), version: config.version, machine: config.machine, user: config.user, relay: config.relay.enabled ? 'connected' : 'fallback', host: hostStatus(), updateCheck: lastCheck, autoApprove: config.autoApprove, allowedFolders: allowedFolders.effective().length, sync: { enabled: config.gitSync.enabled, ...lastSync } })));
+app.get('/api/health', asyncRoute(async (_req, res) => res.json({ ok: true, release: await availableRelease(), version: config.version, machine: config.machine, user: config.user, relay: config.relay.enabled ? 'connected' : 'fallback', host: hostStatus(), updateCheck: lastCheck, autoApprove: autoApprove.current(),allowedFolders: allowedFolders.effective().length, sync: { enabled: config.gitSync.enabled, ...lastSync } })));
 
 /** Installs a release from the 'Update available' banner. A person types UPDATE. */
 app.post('/api/update', asyncRoute(async (req, res) => {
@@ -95,7 +96,7 @@ app.post('/api/update', asyncRoute(async (req, res) => {
  * (adding needs ALLOW typed). No action, reply, request thread or update goes through these routes.
  */
 const foldersView = async (req: express.Request) => ({ ...allowedFolders.state(), drives: await localDrives(), canEdit: isLocalUi(req), machine: config.machine });
-const localOnly = (req: express.Request, res: express.Response) => { if (isLocalUi(req)) return true; res.status(403).json({ error: `Allowed folders can be changed only in the app on ${config.machine} itself (http://localhost:${config.port}).` }); return false; };
+const localOnly = (req: express.Request, res: express.Response, what = 'Allowed folders') => { if (isLocalUi(req)) return true; res.status(403).json({ error: `${what} can be changed only in the app on ${config.machine} itself (http://localhost:${config.port}).` }); return false; };
 app.get('/api/allowed-folders', asyncRoute(async (req, res) => res.json(await foldersView(req))));
 app.post('/api/allowed-folders', asyncRoute(async (req, res) => {
   if (!localOnly(req, res)) return;
@@ -105,6 +106,19 @@ app.post('/api/allowed-folders', asyncRoute(async (req, res) => {
 app.post('/api/allowed-folders/remove', asyncRoute(async (req, res) => {
   if (!localOnly(req, res)) return;
   await allowedFolders.remove(String(req.body.path || ''), config.user); console.log(`Allowed folders: ${config.user} removed ${req.body.path}.`); res.json(await foldersView(req));
+}));
+/**
+ * Auto-approve on this machine: on/off and which read-only tools. Anyone may look; only a person in this machine's
+ * own app may change it. Write tools can never be listed. Turning it on starts waiting eligible actions at once.
+ */
+const autoApproveView = (req: express.Request) => ({ ...autoApprove.state(), canEdit: isLocalUi(req), machine: config.machine });
+app.get('/api/auto-approve', (req, res) => res.json(autoApproveView(req)));
+app.post('/api/auto-approve', asyncRoute(async (req, res) => {
+  if (!localOnly(req, res, 'Auto-approve')) return;
+  const state = await autoApprove.set({ enabled: req.body.enabled, tools: req.body.tools }, config.user);
+  console.log(`Auto-approve: ${config.user} turned it ${state.enabled ? `on (${state.tools.join(', ') || 'no tools'})` : 'off'}.`);
+  broadcast('host'); res.json(autoApproveView(req)); // 'host' makes open pages re-read /api/health (sidebar label)
+  if (state.enabled) void autoApproveSweep(emit).catch((e) => console.error('Auto-approve sweep failed', e));
 }));
 /**
  * Pictures pasted or attached in the app. Uploaded first, then named in the request or follow-up that sends them.
@@ -215,4 +229,4 @@ void subscribe((signal, at) => {
 }, new AbortController().signal, { since: '30m' });
 // GitHub is asked for new versions shortly after start and then every few hours (GIS_AI_UPDATE_CHECK_MS, 0 = only on request).
 if (config.updateCheckInterval > 0) { setTimeout(() => void checkForUpdates(), 30_000); setInterval(() => void checkForUpdates(), config.updateCheckInterval); }
-app.listen(config.port, () => console.log(`GIS AI Assist ${config.version} listening on http://localhost:${config.port}${config.autoApprove.enabled ? ` (auto-approve: ${config.autoApprove.tools.join(', ')})` : ''}`));
+app.listen(config.port, () => console.log(`GIS AI Assist ${config.version} listening on http://localhost:${config.port}${autoApprove.current().enabled ? ` (auto-approve: ${autoApprove.current().tools.join(', ')})` : ''}`));
