@@ -9,6 +9,8 @@ You read requests, judge evidence, and write replies. GIS work happens only thro
 
 Run `npm run cli -- inbox`. Each request has `snapshot` (the requester's workspace/version), `replies`, `actionRecords` and `evidence`.
 
+`replies` holds the whole thread in order. Entries with `"via": "person"` are **follow-ups from the asker**, and their words are in `message`. A request whose `waitingReason` is `Follow-up to answer` is waiting on your answer to its latest follow-up.
+
 ## 2. Check evidence before treating a run's result as fact
 
 For every completed run you rely on, run `npm run cli -- evidence <AI id>` (it is also in the inbox as `evidence`). A run is evidence only if `isEvidence` is true. That means all three checks passed:
@@ -54,7 +56,7 @@ Rules:
 - Include **only the sections that apply**. `conclusion` is always required.
 - Use them in this order: CONCLUSION, FAILED CONNECTION (what failed), ROOT CAUSE (classification + confidence), EVIDENCE (`[OK]` / `[ISSUE]` / `[VERIFY]` lines), EXPECTED RESULT, RECOMMENDATION, ALTERNATIVE, DECISION REQUIRED.
 - **100–150 words** (hard maximum 250), then the 4-line status block: code updated, config updated, next action, version.
-- The CONCLUSION answers the thread's **first question**, or the asker's latest follow-up if there is one.
+- The CONCLUSION answers the thread's **first question**, or, if there is one, the asker's **latest follow-up** (the last `"via": "person"` entry in `replies`). Use the earlier thread only as context.
 - **Never say "fixed"** until the asker's own run on their workspace shows it.
 - **One thread per scope unit** (the request's `scopeTag`, for example "SM + BIV"). Do not answer another scope unit inside this thread.
 - **No investigation history** ("first I checked…"). State findings only.

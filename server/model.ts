@@ -65,6 +65,8 @@ export const ReplySchema = z.preprocess(normalizeReply, z.object({
   // 4-line status block
   codeUpdated: z.string().default('No'), configUpdated: z.string().default('No'), nextAction: z.string().default('None'), version: z.string(),
   actions: z.array(ActionSchema).max(10).default([]), via: z.enum(['ai', 'person']), by: z.string(), at: z.string().datetime(), machine: z.string(),
+  /** A follow-up from the asker (via 'person'): their words, as typed. */
+  message: z.string().max(10000).optional(),
 }));
 export type Reply = z.infer<typeof ReplySchema>;
 

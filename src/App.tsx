@@ -22,7 +22,7 @@ export function App() {
   const filtered = useMemo(() => requests.filter((r) => matches(r)), [requests, matches]);
   const current = requests.find((r) => r.uid === selected);
   const counts = { ai: requests.filter((r) => r.state === 'waiting-ai').length, you: requests.filter((r) => r.state === 'waiting-user').length, running: requests.filter((r) => r.state === 'running').length };
-  const latestOverall = useMemo(() => requests.flatMap((r) => r.replies.map((reply) => ({ request: r, reply }))).sort((a, b) => b.reply.at.localeCompare(a.reply.at))[0], [requests]);
+  const latestOverall = useMemo(() => requests.flatMap((r) => r.replies.filter((reply) => reply.via !== 'person').map((reply) => ({ request: r, reply }))).sort((a, b) => b.reply.at.localeCompare(a.reply.at))[0], [requests]);
 
   const openLatest = () => {
     if (!latestOverall) return;
@@ -65,7 +65,8 @@ function ScopeTag({ value }: { value?: string }) { return value ? <span classNam
 function RequestRow({ request, active, pack, onClick }: { request: Request; active: boolean; pack: string; onClick: () => void }) { const meta = stateMeta[request.state] || stateMeta.closed; return <button className={`request-row ${active ? 'active' : ''}`} onClick={onClick}><div className="row-top"><span className="row-id"><code>{request.id}</code><ScopeTag value={scopeOf(request)}/></span><span className={`badge ${meta.tone}`}><i/>{meta.label}</span></div><h3>{request.question}</h3><div className="row-meta"><span>{pack}</span><i/><span>{request.machine}</span><i/><span>{relative(request.createdAt)}</span>{request.replies.length > 0 && <><i/><span>{request.replies.length} repl{request.replies.length === 1 ? 'y' : 'ies'}</span></>}</div><div className="waiting"><Clock3 size={14}/>{request.waitingReason}</div></button>; }
 
 function RequestDetail({ request, pack, flash, onClose, notify }: { request: Request; pack?: Pack; flash?: Flash; onClose: () => void; notify: (s: string) => void }) {
-  const latest = request.replies.at(-1); const [flashing, setFlashing] = useState<string>();
+  const latest = request.replies.filter((r) => r.via !== 'person').at(-1); const [flashing, setFlashing] = useState<string>();
+  const awaitingAi = request.state === 'waiting-ai' && request.replies.at(-1)?.via === 'person';
   const scrollToReply = useCallback((uid: string) => { requestAnimationFrame(() => { document.getElementById(`reply-${uid}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); setFlashing(uid); setTimeout(() => setFlashing(undefined), 1800); }); }, []);
   useEffect(() => { if (flash) scrollToReply(flash.replyUid); }, [flash, scrollToReply]);
   const open = request.state !== 'closed';
@@ -74,10 +75,30 @@ function RequestDetail({ request, pack, flash, onClose, notify }: { request: Req
       <div className="head-side"><span className={`badge ${stateMeta[request.state]?.tone}`}><i/>{stateMeta[request.state]?.label}</span>{open && latest && <button className="last-reply" onClick={() => scrollToReply(latest.uid)}><CornerDownRight size={13}/> Last reply</button>}</div></div>
     <div className="detail-scroll"><section className="context-card"><div className="section-title"><Layers3 size={17}/><h3>Captured context</h3><span>{request.source.replace('-', ' ')}</span></div><div className="context-grid"><KeyValue label="Workspace" value={String(request.snapshot.workspace || 'Not supplied')}/><KeyValue label="Version" value={String(request.snapshot.version || 'Not supplied')}/><KeyValue label="Dataset" value={String(request.snapshot.dataset || 'General request')}/><KeyValue label="Requested by" value={`${request.createdBy} · ${request.machine}`}/></div></section>
       <div className="timeline"><div className="timeline-item user"><div className="timeline-dot">{request.createdBy.slice(0,1)}</div><div className="message"><div className="message-meta"><b>{request.createdBy}</b><span>{formatDate(request.createdAt)}</span></div><p>{request.question}</p></div></div>
-        {request.replies.map((reply) => <div id={`reply-${reply.uid}`} className={`timeline-item ai ${flashing === reply.uid ? 'flash' : ''}`} key={reply.uid}><div className="timeline-dot"><Bot size={17}/></div><div className="message ai-message"><div className="message-meta"><b>AI Assist</b><span>{formatDate(reply.at)} · v{reply.version}{reply.format === 'legacy' ? ' · earlier format' : ''}</span></div><ReplyView reply={reply}/>{reply.actions.map((action) => <ActionCard key={action.aid} request={request} action={action} notify={notify}/>)}</div></div>)}
-        {!latest && <div className="thinking"><span className="thinking-orb"><Bot size={17}/></span><div><b>Waiting for AI host</b><p>The request is queued safely. It will be picked up by push or the fallback sync.</p></div><span className="dots"><i/><i/><i/></span></div>}</div></div>
+        {request.replies.map((reply) => reply.via === 'person'
+          ? <div id={`reply-${reply.uid}`} className="timeline-item user" key={reply.uid}><div className="timeline-dot">{reply.by.slice(0,1)}</div><div className="message follow-up"><div className="message-meta"><b>{reply.by}</b><span>{formatDate(reply.at)} · follow-up</span></div><p>{reply.message || reply.sections.conclusion}</p></div></div>
+          : <div id={`reply-${reply.uid}`} className={`timeline-item ai ${flashing === reply.uid ? 'flash' : ''}`} key={reply.uid}><div className="timeline-dot"><Bot size={17}/></div><div className="message ai-message"><div className="message-meta"><b>AI Assist</b><span>{formatDate(reply.at)} · v{reply.version}{reply.format === 'legacy' ? ' · earlier format' : ''}</span></div><ReplyView reply={reply}/>{reply.actions.map((action) => <ActionCard key={action.aid} request={request} action={action} notify={notify}/>)}</div></div>)}
+        {(!latest || awaitingAi) && <div className="thinking"><span className="thinking-orb"><Bot size={17}/></span><div><b>Waiting for AI host</b><p>{awaitingAi ? 'Your follow-up is queued. The AI will answer it on its next round.' : 'The request is queued safely. It will be picked up by push or the fallback sync.'}</p></div><span className="dots"><i/><i/><i/></span></div>}</div></div>
+    {open && <FollowUp request={request} notify={notify}/>}
     <footer className="detail-footer"><span><ShieldCheck size={15}/> Append-only audit trail</span><span>Created {formatDate(request.createdAt)}</span></footer>
   </article>;
+}
+
+/** Reply box under the thread: a follow-up goes into the thread and the request goes back to the AI. */
+function FollowUp({ request, notify }: { request: Request; notify: (s: string) => void }) {
+  const [text, setText] = useState(''); const [busy, setBusy] = useState(false); const [error, setError] = useState('');
+  const send = async () => {
+    if (!text.trim() || busy) return; setBusy(true); setError('');
+    try { await api.followUp(request.uid, text.trim()); setText(''); notify('Follow-up sent to AI'); }
+    catch (e) { setError(e instanceof Error ? e.message : 'Could not send the follow-up'); } finally { setBusy(false); }
+  };
+  return <div className="follow-up-box">
+    <textarea value={text} onChange={(e) => setText(e.target.value)} rows={2} maxLength={10000} disabled={busy}
+      placeholder={`Reply to the AI about ${request.id}… (Ctrl+Enter to send)`}
+      onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void send(); } }}/>
+    <button className="send" disabled={busy || !text.trim()} onClick={() => void send()}><Send size={15}/>{busy ? 'Sending…' : 'Send'}</button>
+    {error && <p className="form-error"><CircleAlert size={15}/>{error}</p>}
+  </div>;
 }
 
 function Section({ title, tone, children }: { title: string; tone?: string; children: React.ReactNode }) { return <section className={`reply-section ${tone || ''}`}><h4>{title}</h4>{children}</section>; }

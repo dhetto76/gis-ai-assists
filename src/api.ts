@@ -4,5 +4,6 @@ export const api = {
   requests: () => json<Request[]>('/api/requests'), packs: () => json<Pack[]>('/api/packs'), health: () => json<Health>('/api/health'),
   create: (body: unknown) => json('/api/requests', { method: 'POST', body: JSON.stringify(body) }),
   approve: (uid: string, aid: string, target: { workspace: string; version: string }, confirmation = '') => json(`/api/requests/${uid}/actions/${aid}/approve`, { method: 'POST', body: JSON.stringify({ ...target, confirmation }) }),
+  followUp: (uid: string, text: string) => json(`/api/requests/${uid}/messages`, { method: 'POST', body: JSON.stringify({ text }) }),
   reject: (uid: string, aid: string, reason: string) => json(`/api/requests/${uid}/actions/${aid}/reject`, { method: 'POST', body: JSON.stringify({ reason }) }),
 };

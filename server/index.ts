@@ -12,7 +12,7 @@ import { adapter } from './adapter.js';
 import { autoApproveSweep, cancelDependents, executeAction } from './runner.js';
 import { publishRuns } from './runs.js';
 import { syncData } from './git-sync.js';
-import { RequestSchema, type Action } from './model.js';
+import { ReplySchema, RequestSchema, type Action } from './model.js';
 
 const app = express(); const clients = new Set<express.Response>();
 app.use(cors()); app.use(express.json({ limit: '2mb' }));
@@ -55,6 +55,21 @@ app.post('/api/requests/:uid/close', asyncRoute(async (req, res) => {
   const requests = await store.requests(); const original = requests.find((r) => r.uid === req.params.uid); if (!original) return res.status(404).json({ error: 'Request not found' });
   const closed = { ...original, uid: randomUUID(), state: 'closed' as const, question: `[Closure for ${original.id}] ${String(req.body.note || 'Closed by user')}`, createdAt: new Date().toISOString() };
   await store.append('requests', closed); emit(); res.json(closed);
+}));
+
+/** A follow-up from the asker. It is added to the thread and the request goes back to the AI. */
+app.post('/api/requests/:uid/messages', asyncRoute(async (req, res) => {
+  const request = (await store.view()).find((r) => r.uid === req.params.uid); if (!request) return res.status(404).json({ error: 'Request not found' });
+  if (request.state === 'closed') return res.status(400).json({ error: 'This request is closed. Start a new request instead.' });
+  const text = String(req.body.text || '').trim();
+  if (!text) return res.status(400).json({ error: 'Write a message first.' });
+  if (text.length > 10000) return res.status(400).json({ error: 'The message is too long (10,000 characters at most).' });
+  const message = scrubSecrets(text, findPack(request.pack)?.denyFields || []) as string;
+  const reply = ReplySchema.parse({ uid: randomUUID(), to: request.uid, sections: { conclusion: message, evidence: [] }, message,
+    version: config.version, via: 'person', by: config.user, at: new Date().toISOString(), machine: config.machine });
+  await store.append('replies', reply);
+  if (!config.gitSync.enabled) await publish('ai-request'); // with Git sync on, the signal goes out once the push lands
+  emit(); res.status(201).json(reply);
 }));
 
 const findAction = async (uid: string, aid: string) => {

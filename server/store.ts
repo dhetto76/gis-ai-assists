@@ -52,6 +52,7 @@ export function deriveState(request: Request, replies: Reply[], records: ActionR
     const reason = lastRecord.state === 'rejected' ? 'Rejection to review' : lastRecord.state === 'cancelled' ? 'Dependent action cancelled' : lastRecord.transient ? 'Transient platform error — retry offered' : 'Run result to read';
     return { state: lastRecord.transient ? 'waiting-user' : 'waiting-ai', waitingReason: reason };
   }
+  if (lastReply?.via === 'person') return { state: 'waiting-ai', waitingReason: 'Follow-up to answer' };
   if (lastReply) return { state: 'waiting-user', waitingReason: lastReply.actions.length ? 'Action approval' : 'Reply to review' };
   return { state: 'waiting-ai', waitingReason: 'New request' };
 }

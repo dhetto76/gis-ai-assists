@@ -155,3 +155,18 @@ describe('data Git sync', () => {
     const result = await syncData(await temp(), opts); expect(result.ok).toBe(false); expect(result.warnings[0]).toMatch(/WARNING/);
   });
 });
+
+describe('follow-ups', () => {
+  it('a follow-up after the AI reply sends the request back to the AI, and the next AI reply returns it to the asker', async () => {
+    const { deriveState } = await import('./store.js');
+    const to = randomUUID(); const base = { to, version: '0.2.0', machine: 'GIS-01', by: 'x' };
+    const request = { state: 'waiting-ai', snapshot: {} } as unknown as Parameters<typeof deriveState>[0];
+    const ai1 = ReplySchema.parse({ ...base, uid: randomUUID(), via: 'ai', at: '2026-12-07T10:00:00.000Z', sections: { conclusion: 'First answer.' } });
+    const followUp = ReplySchema.parse({ ...base, uid: randomUUID(), via: 'person', at: '2026-12-07T10:05:00.000Z', message: 'Why BIV 21?', sections: { conclusion: 'Why BIV 21?' } });
+    const ai2 = ReplySchema.parse({ ...base, uid: randomUUID(), via: 'ai', at: '2026-12-07T10:08:00.000Z', sections: { conclusion: 'Second answer.' } });
+    expect(deriveState(request, [ai1], [])).toMatchObject({ state: 'waiting-user' });
+    expect(deriveState(request, [ai1, followUp], [])).toEqual({ state: 'waiting-ai', waitingReason: 'Follow-up to answer' });
+    expect(deriveState(request, [ai1, followUp, ai2], [])).toMatchObject({ state: 'waiting-user' });
+    expect(followUp.message).toBe('Why BIV 21?');
+  });
+});
