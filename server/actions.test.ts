@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
-import { assertScopeLoaded, dependencyGate, dependentsToCancel, EmptyScopeError, isTransientError, resolveAutoTarget, startBlocker, validateAction, validateTarget, versionAtLeast } from './actions.js';
+import { assertScopeLoaded, dependencyGate, dependentsToCancel, EmptyScopeError, isEnterpriseWrite, isTransientError, resolveAutoTarget, startBlocker, validateAction, validateTarget, versionAtLeast } from './actions.js';
 import type { Action, ActionRecord } from './model.js';
 
 const req = randomUUID();
@@ -11,6 +11,14 @@ describe('action safety', () => {
   it('compares semantic versions', () => { expect(versionAtLeast('1.2.0', '1.1.9')).toBe(true); expect(versionAtLeast('1.0.0', '1.0.1')).toBe(false); });
   it('rejects tools outside the catalogue', () => { expect(() => validateAction({ aid: 'A1', type: 'run', tool: 'shell.exec', parameters: {}, scope: 'test', targetMachine: 'GIS-01', requiresVersion: '0.1.0', mode: 'read' }, 'GIS-01')).toThrow(/catalogue/); });
   it('rejects production writes', () => { expect(() => validateAction({ aid: 'A2', type: 'run', tool: 'qc.repair', parameters: { dataset: 'mains', repairId: 'R1', version: 'SDE.DEFAULT' }, scope: 'SDE.DEFAULT', targetMachine: 'GIS-01', requiresVersion: '0.1.0', mode: 'write' }, 'GIS-01')).toThrow(/blocked/); });
+  it('marks only GIS writes off a file geodatabase as enterprise edits', () => {
+    const repair = run('A3', { tool: 'qc.repair', mode: 'write' } as Partial<Action>);
+    expect(isEnterpriseWrite(repair, 'C:/conn/gis.sde')).toBe(true);
+    expect(isEnterpriseWrite(repair, 'D:/data/work.gdb')).toBe(false);
+    expect(isEnterpriseWrite(run('A4'), 'C:/conn/gis.sde')).toBe(false); // a read
+    expect(isEnterpriseWrite(run('A5', { tool: 'fs.write', mode: 'write' } as Partial<Action>), '-')).toBe(false);
+    expect(isEnterpriseWrite(run('A6', { tool: 'py.run', mode: 'write' } as Partial<Action>), '-')).toBe(false);
+  });
 });
 
 describe('explicit workspace', () => {

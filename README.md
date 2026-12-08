@@ -79,20 +79,23 @@ Folders can also be set in `.env` (shown read-only in the panel and added to the
 GIS_AI_ALLOWED_FOLDERS=D:\GISData;C:\Projects   # always allowed on this machine, in addition to the app's list (restart to change)
 GIS_AI_AUTO_APPROVE=true                        # optional starting value: let reads run without a click (Settings › Auto-approve overrides it)
 GIS_AI_AUTO_APPROVE_TOOLS=qc.inspect,qc.recheck,gp.describe,migration.validate,migration.reconcile,fs.list,fs.read,gis.query
+GIS_AI_AUTO_APPROVE_ENTERPRISE_WRITES=false     # optional starting value: let ticked writes also edit enterprise (.sde) data
 ```
 
-Auto-approve can also be turned on or off in the app: **Settings › Auto-approve** (click the machine name at the bottom of the sidebar). Pick which read-only tools it covers there; write tools are never offered. The choice is saved in `auto-approve.local` (`GIS_AI_AUTO_APPROVE_FILE`, git-ignored, never synced), applies at once, and wins over the two `.env` values above. Like allowed folders, only the app on that machine itself (localhost) can change it.
+Auto-approve can also be turned on or off in the app: **Settings › Auto-approve** (click the machine name at the bottom of the sidebar). Pick which tools it covers there: reads, and writes too if you want them to run by themselves (auto data repair). Ticked GIS writes run by themselves on a file geodatabase; on enterprise data (`.sde`) only when **Include edits to enterprise geodatabases** is also on. Writes to DEFAULT/production stay blocked and app updates always need a person. The choice is saved in `auto-approve.local` (`GIS_AI_AUTO_APPROVE_FILE`, git-ignored, never synced), applies at once, and wins over the `.env` values above. Like allowed folders, only the app on that machine itself (localhost) can change it.
+
+**Approving by hand.** One click approves an action. An edit to enterprise data (a GIS write on a `.sde` workspace) also asks you to tick a box confirming you checked it. Nothing asks you to type REPAIR any more (since 0.4.8); app updates still ask for UPDATE.
 
 **Closing and archiving.** Under each request's title: **Close request** (optional note) stops the thread. No follow-ups or approvals are accepted, and the AI leaves it alone. **Reopen** brings it back. **Archive** closes it and hides it from the list; it is under **Archived** in the state filter, and **Restore** puts it back as it was. Nothing is deleted: each change is a record in `data/status/`, synced like the rest.
 
 | Tools | What they do | Safeguards |
 |---|---|---|
 | `fs.list`, `fs.read` | List folders, read text files | Allowed folders only; `.env`, `.sde`, key files never read; secrets redacted |
-| `fs.write` | Create, overwrite or append a text file | Person types REPAIR; original copied to the run folder first |
+| `fs.write` | Create, overwrite or append a text file | Person approves (or auto-approve if ticked); original copied to the run folder first |
 | `gis.query` | Count, schema and rows of a feature class/table | Explicit workspace/version; empty scope stops |
-| `gis.update`, `gis.calculate`, `gis.delete`, `gis.append` | Edit with ArcGIS Pro (arcpy) | Person types REPAIR; DEFAULT/production blocked; stops unchanged unless the `where` matches `expectedCount` rows; matched rows saved to `before.json` and a file geodatabase copied before the edit |
-| `py.run` | Runs an AI-written plain Python script (no GIS data) | No workspace or version asked for. Person types REPAIR after reading the script; never auto-approved; runs in its own run folder with `GIS_AI_PYTHON` (default: ArcGIS Pro's Python). **Not confined to the allowed folders: the review is the safeguard.** |
-| `gis.script` | Runs an AI-written arcpy script | Person types REPAIR after reading the full script in the app; file geodatabase copied first. **This is code execution on the GIS machine: the review is the safeguard.** |
+| `gis.update`, `gis.calculate`, `gis.delete`, `gis.append` | Edit with ArcGIS Pro (arcpy) | Person approves, ticking a box for enterprise (.sde) data, or auto-approve if ticked (enterprise data only with enterprise edits on); DEFAULT/production blocked; stops unchanged unless the `where` matches `expectedCount` rows; matched rows saved to `before.json` and a file geodatabase copied before the edit |
+| `py.run` | Runs an AI-written plain Python script (no GIS data) | No workspace or version asked for. Person approves after reading the script, or auto-approve if ticked; runs in its own run folder with `GIS_AI_PYTHON` (default: ArcGIS Pro's Python). **Not confined to the allowed folders: the review is the safeguard.** |
+| `gis.script` | Runs an AI-written arcpy script | Person approves after reading the full script in the app (ticking a box for enterprise data), or auto-approve if ticked; file geodatabase copied first. **This is code execution on the GIS machine: the review is the safeguard, so auto-approving it means trusting the AI unread.** |
 
 Enterprise data: the workspace is a `.sde` connection file and the version a named, non-default version (edits go through `ChangeVersion`, traditional versioning). File geodatabase: the workspace is the `.gdb` and the version is left empty. Backups live in `runs/<run tag>/` on the GIS machine.
 
@@ -127,7 +130,7 @@ Requirements: each machine's app folder is a Git clone of the app repository tha
 - `server/ai-host.ts` + `server/git-sync.ts`: debounced, single-round unattended listener that always pulls first
 - `server/actions.ts`: target, version, catalogue, schema, workspace, ordering, and write-scope guards
 - `server/runner.ts`: the single execution path for manual and auto approval
-- `server/auto-approve.ts`: the auto-approve switch and tool list from Settings (local file, read-only tools only)
+- `server/auto-approve.ts`: the auto-approve switch, tool list and enterprise-edits option from Settings (local file)
 - `server/adapter.ts`: GIS platform boundary. Routes `fs.*` to `server/files.ts` (allowed folders), `gis.*` to `server/arcpy/sidecar.py` (ArcGIS Pro), and the older QC/migration/geoprocessing tools to a safe mock
 - `server/runs.ts`, `server/evidence.ts`: run provenance and evidence checks
 - `server/trace.ts`: trace/check log format and strict evaluation

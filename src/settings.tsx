@@ -58,40 +58,47 @@ function AllowedFoldersSection({ notify }: SectionProps) {
       <div className="section-actions"><button className="send" disabled={busy || !folder.trim() || confirmation.trim() !== 'ALLOW'} onClick={() => void add()}><Check size={17}/>{busy ? 'Saving…' : 'Allow folder'}</button></div>
     </>}
     {error && <p className="form-error"><CircleAlert size={15}/>{error}</p>}
-    <div className="privacy"><ShieldCheck size={18}/><p><b>Credential files (.env, .sde, keys) are never read, even inside an allowed folder.</b><span>Every write still needs a person to type REPAIR.</span></p></div>
+    <div className="privacy"><ShieldCheck size={18}/><p><b>Credential files (.env, .sde, keys) are never read, even inside an allowed folder.</b><span>Writes need a person's approval unless they are ticked in Settings › Auto-approve.</span></p></div>
   </div>;
 }
 
 /**
- * Auto-approve: one switch, and which read-only tools it covers. Saved on this machine only, and only from its own app.
- * Writes (repairs, file writes, scripts, updates) are never listed: they always need a person.
+ * Auto-approve: one switch, which tools it covers (reads, and optionally writes), and whether writes may also edit
+ * enterprise (.sde) data. Saved on this machine only, and only from its own app. App updates are never auto-approved.
  */
 function AutoApproveSection({ notify }: SectionProps) {
   const [data, setData] = useState<AutoApprove>(); const [enabled, setEnabled] = useState(false); const [tools, setTools] = useState<string[]>([]);
+  const [enterprise, setEnterprise] = useState(false);
   const [busy, setBusy] = useState(false); const [error, setError] = useState('');
-  const load = (d: AutoApprove) => { setData(d); setEnabled(d.enabled); setTools(d.tools); };
+  const load = (d: AutoApprove) => { setData(d); setEnabled(d.enabled); setTools(d.tools); setEnterprise(d.enterpriseWrites); };
   useEffect(() => { api.autoApprove().then(load).catch((e) => setError(e instanceof Error ? e.message : 'Could not load auto-approve')); }, []);
-  const changed = !!data && (enabled !== data.enabled || tools.length !== data.tools.length || tools.some((t) => !data.tools.includes(t)));
+  const changed = !!data && (enabled !== data.enabled || enterprise !== data.enterpriseWrites || tools.length !== data.tools.length || tools.some((t) => !data.tools.includes(t)));
   const toggle = (name: string) => setTools((list) => list.includes(name) ? list.filter((t) => t !== name) : [...list, name]);
   const save = async () => {
     setBusy(true); setError('');
-    try { const d = await api.setAutoApprove(enabled, tools); load(d); notify(d.enabled ? `Auto-approve is on for ${d.tools.length} tool${d.tools.length === 1 ? '' : 's'}` : 'Auto-approve is off'); }
+    try { const d = await api.setAutoApprove(enabled, tools, enterprise); load(d); notify(d.enabled ? `Auto-approve is on for ${d.tools.length} tool${d.tools.length === 1 ? '' : 's'}${d.enterpriseWrites ? ', enterprise edits included' : ''}` : 'Auto-approve is off'); }
     catch (e) { setError(e instanceof Error ? e.message : 'Could not save auto-approve'); } finally { setBusy(false); }
   };
-  const groups = [...new Set((data?.eligible || []).map((t) => t.pack))];
   const readOnly = !data?.canEdit || busy;
+  const picks = (mode: 'read' | 'write') => { const list = (data?.eligible || []).filter((t) => t.mode === mode); return [...new Set(list.map((t) => t.pack))].map((g) =>
+    <fieldset key={`${mode}-${g}`}><legend>{g}</legend>{list.filter((t) => t.pack === g).map((t) => <label key={t.name}><input type="checkbox" checked={tools.includes(t.name)} disabled={readOnly || !enabled} onChange={() => toggle(t.name)}/><span>{t.label}</span><code>{t.name}</code></label>)}</fieldset>); };
+  const writesTicked = tools.some((t) => data?.eligible.find((e) => e.name === t)?.mode === 'write');
   return <div className="auto-approve-section">
     <h3>Auto-approve</h3>
-    <p className="section-intro">When on, the read-only actions ticked below start by themselves on this machine, without anyone clicking Approve. They run on the workspace and version last approved by hand; if there is none yet, they wait for a person.</p>
+    <p className="section-intro">When on, the actions ticked below start by themselves on this machine, without anyone clicking Approve. GIS actions run on the workspace and version last approved by hand; if there is none yet, they wait for a person.</p>
     {data && !data.canEdit && <p className="form-warn"><CircleAlert size={13}/> View only. Change auto-approve in the app on {data.machine} itself (localhost).</p>}
     <label className="switch-row"><input type="checkbox" checked={enabled} disabled={readOnly} onChange={(e) => setEnabled(e.target.checked)}/><span className="switch" aria-hidden/><span><b>{enabled ? 'Auto-approve is on' : 'Auto-approve is off'}</b><small>{data?.source === 'env' ? 'Using the starting value from .env until you save here.' : data?.updatedAt ? `Saved by ${data.updatedBy || 'someone'} on ${new Date(data.updatedAt).toLocaleString()}.` : ''}</small></span></label>
-    <div className={`tool-picks${enabled ? '' : ' off'}`}>
-      {groups.map((g) => <fieldset key={g}><legend>{g}</legend>{data!.eligible.filter((t) => t.pack === g).map((t) => <label key={t.name}><input type="checkbox" checked={tools.includes(t.name)} disabled={readOnly || !enabled} onChange={() => toggle(t.name)}/><span>{t.label}</span><code>{t.name}</code></label>)}</fieldset>)}
-    </div>
+    <h4>Reads</h4>
+    <div className={`tool-picks${enabled ? '' : ' off'}`}>{picks('read')}</div>
+    <h4>Writes</h4>
+    <p className="section-intro">Ticked writes run without a click too: repairs, file writes and scripts written by the AI. Writes to DEFAULT/production stay blocked, and edits still stop if the row count is not what was expected.</p>
+    <div className={`tool-picks${enabled ? '' : ' off'}`}>{picks('write')}</div>
+    <label className="switch-row"><input type="checkbox" checked={enterprise} disabled={readOnly || !enabled} onChange={(e) => setEnterprise(e.target.checked)}/><span className="switch" aria-hidden/><span><b>Include edits to enterprise geodatabases (.sde)</b><small>{enterprise ? 'Ticked GIS writes also edit enterprise data without a click (auto data repair).' : 'Ticked GIS writes run by themselves only on file geodatabases; enterprise edits wait for a person to tick the box.'}</small></span></label>
     {enabled && tools.length === 0 && <p className="form-warn"><CircleAlert size={13}/> No tools are ticked, so nothing will run by itself.</p>}
+    {enabled && enterprise && !writesTicked && <p className="form-warn"><CircleAlert size={13}/> No write tools are ticked, so no enterprise edit will run by itself.</p>}
     {data?.canEdit && <div className="section-actions"><button className="send" disabled={busy || !changed} onClick={() => void save()}><Check size={17}/>{busy ? 'Saving…' : 'Save'}</button></div>}
     {error && <p className="form-error"><CircleAlert size={15}/>{error}</p>}
-    <div className="privacy"><ShieldCheck size={18}/><p><b>Writes are never auto-approved.</b><span>Repairs, file writes, scripts and updates always need a person to approve them. Auto-approved reads still stay inside the allowed folders.</span></p></div>
+    <div className="privacy"><ShieldCheck size={18}/><p><b>App updates are never auto-approved.</b><span>File and GIS actions stay inside the allowed folders, every edit backs up what it changes first, and writes to DEFAULT/production are always blocked. Scripts (py.run, gis.script) are not confined to the allowed folders: tick them only if you are happy for AI-written code to run here unread.</span></p></div>
   </div>;
 }
 

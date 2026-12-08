@@ -37,7 +37,7 @@ export const packs: DomainPack[] = [
     standingRules: [
       'Only folders listed in the machine\'s GIS_AI_ALLOWED_FOLDERS can be read or written; everything else is refused on that machine.',
       'Connection files, keys and .env files are never read. Secrets in file text are redacted.',
-      'Every overwrite or append backs up the original file into the run folder first. Writes always need a person.',
+      'Every overwrite or append backs up the original file into the run folder first. Writes need a person unless the machine auto-approves them.',
     ],
     denyFields: ['password', 'secret', 'token'],
     tools: [
@@ -54,7 +54,7 @@ export const packs: DomainPack[] = [
     standingRules: [
       'py.run is for work that does not open GIS data (parsing logs or CSVs, calculations, checking a config). Anything that reads or edits a feature class or table uses a gis.* tool.',
       'py.run needs no workspace or version. It runs in its own run folder; it is not confined to the allowed folders, so the reviewer must read the script.',
-      'py.run always needs a person, who types REPAIR. It is never auto-approved.',
+      'py.run needs a person who reads the script, unless the machine has chosen to auto-approve it.',
     ],
     denyFields: ['password', 'secret', 'token', 'connectionString'],
     tools: [
@@ -66,7 +66,7 @@ export const packs: DomainPack[] = [
     id: 'gis-edit', name: 'GIS editing', description: 'Query and edit feature classes and tables with ArcGIS Pro on a GIS machine.',
     standingRules: [
       'Every query and edit runs on an explicit workspace (.sde or .gdb inside the allowed folders) and, for enterprise data, a named version.',
-      'Writes to default/production versions are blocked. Writes always need a person.',
+      'Writes to default/production versions are blocked. Writes need a person (a ticked box for enterprise data) unless the machine auto-approves them.',
       'Every edit states expectedCount; the edit stops before changing anything if the where clause matches a different number of rows.',
       'Before an edit, a file geodatabase is copied to the run folder; enterprise edits save the matched rows first.',
       'gis.script runs AI-written arcpy code. Use it only when no fixed tool can do the job; the reviewer must read the script.',

@@ -28,7 +28,7 @@ If the task cannot be done safely or sensibly, change nothing and write `{ "impo
 - **Do not touch the release pipeline or your own permissions:** `server/ai-host.ts`, `server/develop.ts`, `server/self-update.ts`, `server/host-command.ts`, `server/git-sync.ts`, the `allowedTools` / `develop` / `autoPull` / `version` lines of `server/config.ts`, `start-*.bat`, `scripts/`, `.claude/` (except `commands/gis-ai-inbox.md`), `.gitignore`.
 - **No new packages.** Do not edit `package.json` or `package-lock.json`; use what is installed.
 - **Do not change the version.** The host sets it to `releaseVersion`.
-- **Keep every safeguard:** allowed folders, credential files never read, secret redaction, REPAIR for writes, UPDATE for installs, blocked DEFAULT/production writes, the empty-scope and `expectedCount` checks, explicit workspace/version. New tools that change anything are `mode: 'write'`.
+- **Keep every safeguard:** allowed folders, credential files never read, secret redaction, a person's approval for writes unless that machine ticked them in Settings › Auto-approve (enterprise edits only with its enterprise-edits option; a ticked box when approved by hand), UPDATE for installs, blocked DEFAULT/production writes, the empty-scope and `expectedCount` checks, explicit workspace/version. New tools that change anything are `mode: 'write'`.
 - Work only inside this worktree. Do not commit, tag or push: the host does that after its own checks.
 - Settings that differ per machine go in `.env` (add them to `.env.example` with a comment), never hard-coded paths.
 - **Where new UI goes. Never add a sidebar item.** The sidebar has Requests and the machine name, which opens Settings, and nothing else.

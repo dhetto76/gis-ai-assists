@@ -34,6 +34,8 @@ export const FILES_TARGET: ExecTarget = { workspace: '-', version: '-' };
 /** Only GIS tools open a workspace; file tools and py.run need none. */
 export const toolNeedsWorkspace = (name: string) => { const tool = findTool(name); return !tool || (tool.target ?? 'gis') === 'gis'; };
 export const needsWorkspace = (action: Action) => action.type === 'run' && toolNeedsWorkspace(action.tool);
+/** A write on enterprise data (anything but a file geodatabase): a person ticks a box, or auto-approve must allow it. */
+export const isEnterpriseWrite = (action: Action, workspace: string) => action.type === 'run' && action.mode === 'write' && needsWorkspace(action) && !isFileGdb(workspace);
 
 /** Every query/run/fix carries an explicit workspace/version. Validates it against the action. */
 export function validateTarget(action: Action, input: unknown): ExecTarget {

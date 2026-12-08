@@ -14,7 +14,7 @@ import { publishRuns } from './runs.js';
 import { syncData } from './git-sync.js';
 import { ReplySchema, RequestSchema, RequestStatusSchema, type Action, type Release } from './model.js';
 import { installRelease, latestTagRelease, restartApp } from './self-update.js';
-import { versionAtLeast } from './actions.js';
+import { isEnterpriseWrite, versionAtLeast } from './actions.js';
 import { allowedFolders, isLocalUi, localDrives } from './allowed-folders.js';
 import { autoApprove } from './auto-approve.js';
 import { checkScreenshots, saveScreenshot, screenshotPath, SCREENSHOT_NAME } from './screenshots.js';
@@ -108,15 +108,16 @@ app.post('/api/allowed-folders/remove', asyncRoute(async (req, res) => {
   await allowedFolders.remove(String(req.body.path || ''), config.user); console.log(`Allowed folders: ${config.user} removed ${req.body.path}.`); res.json(await foldersView(req));
 }));
 /**
- * Auto-approve on this machine: on/off and which read-only tools. Anyone may look; only a person in this machine's
- * own app may change it. Write tools can never be listed. Turning it on starts waiting eligible actions at once.
+ * Auto-approve on this machine: on/off, which tools (reads and writes), and whether enterprise (.sde) edits are
+ * included. Anyone may look; only a person in this machine's own app may change it. Turning it on starts waiting
+ * eligible actions at once.
  */
 const autoApproveView = (req: express.Request) => ({ ...autoApprove.state(), canEdit: isLocalUi(req), machine: config.machine });
 app.get('/api/auto-approve', (req, res) => res.json(autoApproveView(req)));
 app.post('/api/auto-approve', asyncRoute(async (req, res) => {
   if (!localOnly(req, res, 'Auto-approve')) return;
-  const state = await autoApprove.set({ enabled: req.body.enabled, tools: req.body.tools }, config.user);
-  console.log(`Auto-approve: ${config.user} turned it ${state.enabled ? `on (${state.tools.join(', ') || 'no tools'})` : 'off'}.`);
+  const state = await autoApprove.set({ enabled: req.body.enabled, tools: req.body.tools, enterpriseWrites: req.body.enterpriseWrites }, config.user);
+  console.log(`Auto-approve: ${config.user} turned it ${state.enabled ? `on (${state.tools.join(', ') || 'no tools'}${state.enterpriseWrites ? '; enterprise edits included' : ''})` : 'off'}.`);
   broadcast('host'); res.json(autoApproveView(req)); // 'host' makes open pages re-read /api/health (sidebar label)
   if (state.enabled) void autoApproveSweep(emit).catch((e) => console.error('Auto-approve sweep failed', e));
 }));
@@ -193,7 +194,8 @@ app.post('/api/requests/:uid/actions/:aid/approve', asyncRoute(async (req, res) 
   const { request, action } = await findAction(String(req.params.uid), String(req.params.aid));
   if (!request) return res.status(404).json({ error: 'Request not found' }); if (!action) return res.status(404).json({ error: 'Action not found' });
   if (request.closed) return res.status(400).json({ error: `${request.id} is closed. Reopen it to approve its actions.` });
-  if (action.mode === 'write' && req.body.confirmation !== 'REPAIR') return res.status(400).json({ error: 'Type REPAIR to approve a writing action.' });
+  // Only edits to enterprise data ask for more than a click: a ticked box. Other writes are approved like reads.
+  if (isEnterpriseWrite(action, String(req.body.workspace ?? '')) && req.body.confirmEnterprise !== true) return res.status(400).json({ error: 'Tick the box to confirm this edit to enterprise (.sde) data.' });
   if (action.type === 'update' && req.body.confirmation !== 'UPDATE') return res.status(400).json({ error: 'Type UPDATE to install a new version of the app.' });
   const record = await executeAction(request, action, { workspace: req.body.workspace, version: req.body.version }, { approval: 'manual', workspaceSource: 'chosen' }, emit);
   if (action.type === 'update' && record.state === 'done') restartAfterUpdate(action.version);

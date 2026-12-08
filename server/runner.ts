@@ -1,6 +1,6 @@
 import { config } from './config.js';
 import { autoApprove } from './auto-approve.js';
-import { actionRecord, dependentsToCancel, EmptyScopeError, FILES_TARGET, isTransientError, needsWorkspace, resolveAutoTarget, runName, startBlocker, validateAction, validateTarget } from './actions.js';
+import { actionRecord, dependentsToCancel, EmptyScopeError, FILES_TARGET, isEnterpriseWrite, isTransientError, needsWorkspace, resolveAutoTarget, runName, startBlocker, validateAction, validateTarget } from './actions.js';
 import { adapter, capData, resultForRecord, RunError } from './adapter.js';
 import { publish } from './relay.js';
 import { publishRuns } from './runs.js';
@@ -55,21 +55,23 @@ export async function cancelDependents(requestUid: string) {
 }
 
 /**
- * Starts eligible read-only actions without a click. Each needs a resolvable workspace; if none can be
- * resolved the action waits for a person. Dependent actions wait until their dependency is Done.
+ * Starts actions whose tool is ticked in Settings › Auto-approve, without a click. GIS actions need a resolvable
+ * workspace; if none can be resolved the action waits for a person. A write on enterprise data (.sde) also needs
+ * "enterprise edits" on. Dependent actions wait until their dependency is Done.
  */
 export async function autoApproveSweep(notify: () => void, log: (line: string) => void = console.log, tried = new Set<string>()): Promise<void> {
   const settings = autoApprove.current(); if (!settings.enabled) return;
   const view = await store.view(); const allRecords = view.flatMap((r) => r.actionRecords);
   for (const request of view.filter((r) => r.state === 'waiting-user' || r.state === 'waiting-ai')) {
     for (const action of allActions(request)) {
-      if (action.targetMachine !== config.machine || action.mode !== 'read' || action.type !== 'run' || !settings.tools.includes(action.tool)) continue;
+      if (action.targetMachine !== config.machine || action.type !== 'run' || !settings.tools.includes(action.tool)) continue;
       const key = `${request.uid}/${action.aid}`; if (tried.has(key)) continue;
       if (request.actionRecords.some((r) => r.actionAid === action.aid)) continue; // auto never retries; a person does
       if (startBlocker(action, request.actionRecords)) continue;
       const resolved = needsWorkspace(action) ? resolveAutoTarget(allRecords, request.uid, config.machine, config.user, request.snapshot) : { target: FILES_TARGET, source: 'chosen' as const };
       tried.add(key);
       if (!resolved.target) { log(`Auto-approve ${request.id}/${action.aid}: ${resolved.reason}`); continue; }
+      if (!settings.enterpriseWrites && isEnterpriseWrite(action, resolved.target.workspace)) { log(`Auto-approve ${request.id}/${action.aid}: enterprise (.sde) edits are not auto-approved on this machine; waiting for a person.`); continue; }
       log(`Auto-approving ${request.id}/${action.aid}${needsWorkspace(action) ? ` on ${resolved.target.workspace} @ ${resolved.target.version} (${resolved.source})` : ''}.`);
       await executeAction(request, action, resolved.target, { approval: 'auto', workspaceSource: resolved.source }, notify).catch((e) => log(`Auto-approve ${request.id}/${action.aid} failed to start: ${e instanceof Error ? e.message : e}`));
       return autoApproveSweep(notify, log, tried); // re-read: records changed

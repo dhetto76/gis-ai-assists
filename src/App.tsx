@@ -182,17 +182,19 @@ function ActionCard({ request, action, tool, notify, here }: { request: Request;
   const waitingOn = action.dependsOn && dep?.state !== 'done' ? `Waits for ${action.dependsOn}${dep ? ` (${dep.state})` : ' (not started)'}` : '';
   const retry = record?.state === 'failed' && record.transient; const canAct = !request.closed && (!record || retry);
   const lastTarget = [...records].reverse().find((r) => r.workspace && r.version && r.workspace !== '-');
-  const [form, setForm] = useState<{ workspace: string; version: string; confirmation: string }>();
+  const [form, setForm] = useState<{ workspace: string; version: string; confirmation: string; confirmEnterprise: boolean }>();
   const [busy, setBusy] = useState(false); const [error, setError] = useState('');
-  const startApprove = () => setForm({ workspace: record?.workspace || String(request.snapshot.workspace || lastTarget?.workspace || ''), version: record?.version || String(request.snapshot.version || lastTarget?.version || ''), confirmation: '' });
-  const approve = async () => { if (!form) return; setBusy(true); setError(''); try { await api.approve(request.uid, action.aid, { workspace: form.workspace, version: form.version }, form.confirmation); setForm(undefined); notify(action.type === 'update' ? `Installed ${action.version}. The app is restarting…` : 'Action completed and result sent to AI'); } catch (e) { setError(e instanceof Error ? e.message : 'Could not run action'); } finally { setBusy(false); } };
+  const startApprove = () => setForm({ workspace: record?.workspace || String(request.snapshot.workspace || lastTarget?.workspace || ''), version: record?.version || String(request.snapshot.version || lastTarget?.version || ''), confirmation: '', confirmEnterprise: false });
+  const approve = async () => { if (!form) return; setBusy(true); setError(''); try { await api.approve(request.uid, action.aid, { workspace: form.workspace, version: form.version }, form.confirmation, enterpriseEdit && form.confirmEnterprise); setForm(undefined); notify(action.type === 'update' ? `Installed ${action.version}. The app is restarting…` : 'Action completed and result sent to AI'); } catch (e) { setError(e instanceof Error ? e.message : 'Could not run action'); } finally { setBusy(false); } };
   const reject = async () => { const reason = prompt('Why are you rejecting this action?') || ''; if (!reason) return; setBusy(true); try { await api.reject(request.uid, action.aid, reason); notify('Action rejected'); } catch (e) { setError(e instanceof Error ? e.message : 'Could not reject action'); } finally { setBusy(false); } };
   const verdict = request.evidence.filter((v) => v.actionAid === action.aid).at(-1);
   const needsTarget = action.type === 'run' && (tool?.target ?? 'gis') === 'gis';
   // File and GIS actions use only the allowed folders. Known only for this machine, so warn only for actions that run here.
   const noFolders = action.type === 'run' && (tool?.target === 'files' || !!action.tool?.startsWith('gis.')) && action.targetMachine === here.machine && here.allowedFolders === 0;
-  const confirmWord = action.type === 'update' ? 'UPDATE' : action.mode === 'write' ? 'REPAIR' : '';
+  const confirmWord = action.type === 'update' ? 'UPDATE' : '';
   const fileGdb = !!form && /\.gdb[\\/]?$/i.test(form.workspace.trim()); const versionMissing = needsTarget && !!form && !form.version.trim() && !fileGdb;
+  // Only an edit to enterprise (.sde) data asks for more than a click: one ticked box.
+  const enterpriseEdit = needsTarget && action.mode === 'write' && !!form && !!form.workspace.trim() && !fileGdb;
   return <div className={`action-card ${action.mode}`}>
     <div className="action-head"><div className="action-icon"><Activity size={18}/></div><div><small>{action.aid} · PROPOSED {action.mode.toUpperCase()} ACTION</small><b>{action.type === 'run' ? action.tool : `Update to ${action.version}`}</b></div>{record && <span className={`record-state ${record.state}`}>{retry ? 'transient error' : record.state}</span>}</div>
     <p>{action.scope}</p>
@@ -206,8 +208,9 @@ function ActionCard({ request, action, tool, notify, here }: { request: Request;
     {canAct && !waitingOn && form && <div className="approve-form">
       {needsTarget && <div className="form-grid"><label>Workspace<input value={form.workspace} onChange={(e) => setForm({ ...form, workspace: e.target.value })} placeholder="Connection / geodatabase" required/></label><label>Version{fileGdb && <span> not needed for a file geodatabase</span>}<input value={form.version} onChange={(e) => setForm({ ...form, version: e.target.value })} placeholder={fileGdb ? 'File geodatabase: leave empty' : 'Your editing version'} required={!fileGdb}/></label></div>}
       {needsTarget && form.version && request.snapshot.version && form.version !== request.snapshot.version && <p className="form-warn"><CircleAlert size={13}/> The requester is on {String(request.snapshot.version)}; a run on another version will not count as evidence.</p>}
-      {confirmWord && <label>{action.type === 'update' ? `Type UPDATE to install ${action.version} and restart the app` : 'Type REPAIR to approve a write'}<input value={form.confirmation} onChange={(e) => setForm({ ...form, confirmation: e.target.value })}/></label>}
-      <div className="action-buttons"><button className="reject" disabled={busy} onClick={() => setForm(undefined)}>Cancel</button><button className="approve" disabled={busy || (needsTarget && (!form.workspace.trim() || versionMissing)) || (!!confirmWord && form.confirmation !== confirmWord)} onClick={() => void approve()}><Check size={16}/>{busy ? (action.type === 'update' ? 'Installing…' : 'Running…') : action.type === 'update' ? 'Install and restart' : !needsTarget ? `Run on ${action.targetMachine}` : `Run on ${form.version || (fileGdb ? 'file geodatabase' : '…')}`}</button></div>
+      {confirmWord && <label>{`Type UPDATE to install ${action.version} and restart the app`}<input value={form.confirmation} onChange={(e) => setForm({ ...form, confirmation: e.target.value })}/></label>}
+      {enterpriseEdit && <label className="confirm-tick"><input type="checkbox" checked={form.confirmEnterprise} onChange={(e) => setForm({ ...form, confirmEnterprise: e.target.checked })}/><span>I have checked this edit to enterprise data on <b>{form.version || '…'}</b></span></label>}
+      <div className="action-buttons"><button className="reject" disabled={busy} onClick={() => setForm(undefined)}>Cancel</button><button className="approve" disabled={busy || (needsTarget && (!form.workspace.trim() || versionMissing)) || (!!confirmWord && form.confirmation !== confirmWord) || (enterpriseEdit && !form.confirmEnterprise)} onClick={() => void approve()}><Check size={16}/>{busy ? (action.type === 'update' ? 'Installing…' : 'Running…') : action.type === 'update' ? 'Install and restart' : !needsTarget ? `Run on ${action.targetMachine}` : `Run on ${form.version || (fileGdb ? 'file geodatabase' : '…')}`}</button></div>
     </div>}
     {error && <p className="form-error"><CircleAlert size={15}/>{error}</p>}
   </div>;

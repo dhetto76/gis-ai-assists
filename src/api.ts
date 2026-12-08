@@ -3,7 +3,8 @@ const json = async <T,>(url: string, init?: RequestInit): Promise<T> => { const 
 export const api = {
   requests: () => json<Request[]>('/api/requests'), packs: () => json<Pack[]>('/api/packs'), health: () => json<Health>('/api/health'),
   create: (body: unknown) => json('/api/requests', { method: 'POST', body: JSON.stringify(body) }),
-  approve: (uid: string, aid: string, target: { workspace: string; version: string }, confirmation = '') => json(`/api/requests/${uid}/actions/${aid}/approve`, { method: 'POST', body: JSON.stringify({ ...target, confirmation }) }),
+  /** `confirmation` is UPDATE for an app update; `confirmEnterprise` is the ticked box for an edit to enterprise (.sde) data. */
+  approve: (uid: string, aid: string, target: { workspace: string; version: string }, confirmation = '', confirmEnterprise = false) => json(`/api/requests/${uid}/actions/${aid}/approve`, { method: 'POST', body: JSON.stringify({ ...target, confirmation, confirmEnterprise }) }),
   followUp: (uid: string, text: string, screenshots: string[] = []) => json(`/api/requests/${uid}/messages`, { method: 'POST', body: JSON.stringify({ text, screenshots }) }),
   /** Uploads one pasted or attached picture; returns the name to send with the request or follow-up. */
   uploadScreenshot: (dataUrl: string) => json<{ name: string }>('/api/screenshots', { method: 'POST', body: JSON.stringify({ dataUrl }) }),
@@ -13,7 +14,7 @@ export const api = {
   allowFolder: (path: string, confirmation: string) => json<AllowedFolders>('/api/allowed-folders', { method: 'POST', body: JSON.stringify({ path, confirmation }) }),
   removeFolder: (path: string) => json<AllowedFolders>('/api/allowed-folders/remove', { method: 'POST', body: JSON.stringify({ path }) }),
   autoApprove: () => json<AutoApprove>('/api/auto-approve'),
-  setAutoApprove: (enabled: boolean, tools: string[]) => json<AutoApprove>('/api/auto-approve', { method: 'POST', body: JSON.stringify({ enabled, tools }) }),
+  setAutoApprove: (enabled: boolean, tools: string[], enterpriseWrites: boolean) => json<AutoApprove>('/api/auto-approve', { method: 'POST', body: JSON.stringify({ enabled, tools, enterpriseWrites }) }),
   /** Close, reopen, archive or restore a request (see server/index.ts). */
   setStatus: (uid: string, verb: 'close' | 'reopen' | 'archive' | 'restore', note = '') => json<Request>(`/api/requests/${uid}/${verb}`, { method: 'POST', body: JSON.stringify({ note }) }),
   reject: (uid: string, aid: string, reason: string) => json(`/api/requests/${uid}/actions/${aid}/reject`, { method: 'POST', body: JSON.stringify({ reason }) }),
