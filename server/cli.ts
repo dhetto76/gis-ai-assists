@@ -11,7 +11,7 @@ import { randomUUID } from 'node:crypto';
 import { config } from './config.js';
 import { store } from './store.js';
 import { publish } from './relay.js';
-import { ReplySchema } from './model.js';
+import { ReplySchema, requestCategory } from './model.js';
 import { lintNewReply } from './reply-format.js';
 import { findTool } from './packs.js';
 import { versionAtLeast } from './actions.js';
@@ -27,7 +27,9 @@ async function main() {
     print(await Promise.all(waiting.map(async (r) => {
       const attached = [...r.screenshots.map((name) => ({ name, from: 'question' })), ...r.replies.filter((x) => x.via === 'person').flatMap((x) => x.screenshots.map((name) => ({ name, from: `follow-up ${x.at}` })))];
       const pictures = (await Promise.all(attached.map(async (p) => ({ ...p, file: await file(p.name) })))).filter((p) => p.file);
-      return pictures.length ? { ...r, pictures } : r;
+      // 'general' or 'gis', worked out for old requests that were stored without one.
+      const withCategory = { ...r, category: requestCategory(r) };
+      return pictures.length ? { ...withCategory, pictures } : withCategory;
     })));
     return;
   }

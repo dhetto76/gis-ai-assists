@@ -90,3 +90,4 @@ button.identity:hover .identity-gear{color:#eaf5f1}
 .auto-approve-section h4{font-size:10px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#4d5f59;margin:16px 0 8px}
 .auto-approve-section .tool-picks+.switch-row{margin-top:12px!important}
 .approve-form .confirm-tick{display:flex;align-items:center;gap:8px;font-weight:500;cursor:pointer}.approve-form .confirm-tick input{width:auto;margin:0;box-shadow:none}
+.category-field{margin:12px 0}.category-field small{display:block;font-size:10px;font-weight:700;color:#4b5854}.segmented{display:inline-flex;margin-top:6px;border:1px solid #d8dfdc;border-radius:8px;padding:2px;background:#f4f7f6}.segmented button{border:0;background:transparent;border-radius:6px;padding:7px 14px;font-size:11px;font-weight:700;color:#66736f;cursor:pointer}.segmented button.on{background:#176451;color:#fff}

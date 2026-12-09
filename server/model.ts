@@ -7,7 +7,14 @@ export const ActionState = z.enum(['proposed', 'approved', 'running', 'done', 'f
 export type RequestState = z.infer<typeof RequestState>;
 export type ActionState = z.infer<typeof ActionState>;
 
+export const RequestCategory = z.enum(['general', 'gis']);
+export type RequestCategory = z.infer<typeof RequestCategory>;
+/** Snapshot fields that only a GIS-data request carries. */
+export const GIS_SNAPSHOT_FIELDS = ['dataset', 'layer', 'workspace', 'version'] as const;
+
 export const SnapshotSchema = z.object({
+  /** What the asker chose on the New request form: a general question, or one about GIS data. Old requests have none. */
+  category: RequestCategory.optional(),
   dataset: z.string().max(500).optional(), layer: z.string().max(300).optional(),
   objectIds: z.array(z.union([z.string(), z.number()])).max(300).default([]),
   globalIds: z.array(z.string()).max(300).default([]),
@@ -29,6 +36,33 @@ export const RequestSchema = z.object({
   state: RequestState, waitingReason: z.string(), createdBy: z.string(), createdAt: z.string().datetime(), machine: z.string(), toolVersion: z.string(),
 });
 export type Request = z.infer<typeof RequestSchema>;
+
+/**
+ * A request's category. Old requests without one count as GIS when they came from a GIS source (feature, layer, run…)
+ * or name a dataset, layer, workspace or version; otherwise general.
+ */
+export function requestCategory(request: { source?: string; snapshot?: Record<string, unknown> }): RequestCategory {
+  const snapshot = request.snapshot ?? {}; const chosen = RequestCategory.safeParse(snapshot.category);
+  if (chosen.success) return chosen.data;
+  if (request.source && request.source !== 'manual') return 'gis';
+  return GIS_SNAPSHOT_FIELDS.some((key) => typeof snapshot[key] === 'string' && (snapshot[key] as string).trim()) ? 'gis' : 'general';
+}
+
+/**
+ * Source and snapshot for a new request in the category the asker chose. A general request is a blank ('manual')
+ * request with no GIS fields, even if some were typed before switching to General; a GIS request keeps them.
+ * No category (an older client): GIS when it names a GIS source or GIS fields, otherwise general; nothing is dropped.
+ */
+export function categorize(category: unknown, source: unknown, snapshot: Record<string, unknown> = {}): { source: string; snapshot: Record<string, unknown> } {
+  if (category === undefined || category === null) {
+    const kept = String(source || 'manual');
+    return { source: kept, snapshot: { ...snapshot, category: requestCategory({ source: kept, snapshot }) } };
+  }
+  const chosen = RequestCategory.parse(category);
+  if (chosen === 'gis') return { source: String(source || 'manual'), snapshot: { ...snapshot, category: 'gis' } };
+  const rest = { ...snapshot }; for (const key of GIS_SNAPSHOT_FIELDS) delete rest[key];
+  return { source: 'manual', snapshot: { ...rest, category: 'general' } };
+}
 
 const actionBase = {
   aid: z.string(), targetMachine: z.string(), requiresVersion: z.string(), scope: z.string(),

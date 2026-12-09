@@ -12,7 +12,7 @@ import { adapter } from './adapter.js';
 import { autoApproveSweep, cancelDependents, executeAction } from './runner.js';
 import { publishRuns } from './runs.js';
 import { syncData } from './git-sync.js';
-import { ReplySchema, RequestSchema, RequestStatusSchema, type Action, type Release } from './model.js';
+import { categorize, ReplySchema, RequestSchema, RequestStatusSchema, type Action, type Release } from './model.js';
 import { installRelease, latestTagRelease, restartApp } from './self-update.js';
 import { isEnterpriseWrite, versionAtLeast } from './actions.js';
 import { allowedFolders, isLocalUi, localDrives } from './allowed-folders.js';
@@ -141,9 +141,11 @@ app.get('/api/events', (req, res) => { res.set({ 'Content-Type': 'text/event-str
 
 app.post('/api/requests', asyncRoute(async (req, res) => {
   const pack = findPack(String(req.body.pack)); if (!pack) return res.status(400).json({ error: 'Unknown domain pack' });
-  const now = new Date().toISOString(); const captured = await adapter.capture(String(req.body.source || 'manual'), req.body.snapshot || {});
+  let chosen: ReturnType<typeof categorize>;
+  try { chosen = categorize(req.body.category ?? req.body.snapshot?.category, req.body.source, req.body.snapshot || {}); } catch { return res.status(400).json({ error: 'Category must be general or gis' }); }
+  const now = new Date().toISOString(); const captured = await adapter.capture(chosen.source, chosen.snapshot);
   const scopeTag = String(req.body.scopeTag || '').trim() || undefined; const screenshots = await checkScreenshots(req.body.screenshots);
-  const record = RequestSchema.parse({ id: await store.nextId('AI'), uid: randomUUID(), pack: pack.id, source: req.body.source || 'manual', question: req.body.question, scopeTag,
+  const record = RequestSchema.parse({ id: await store.nextId('AI'), uid: randomUUID(), pack: pack.id, source: chosen.source, question: req.body.question, scopeTag,
     snapshot: scrubSecrets(captured, pack.denyFields), screenshots, state: 'waiting-ai', waitingReason: 'New request', createdBy: config.user, createdAt: now, machine: config.machine, toolVersion: config.version });
   await store.append('requests', record); const relay = await publish('ai-request'); emit(); res.status(201).json({ record, relay });
 }));
