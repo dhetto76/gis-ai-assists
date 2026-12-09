@@ -1,0 +1,12 @@
+const fs = require('fs');
+const f = process.argv[2];
+let s = fs.readFileSync(f, 'utf8');
+const STACK = '"Inter","Segoe UI",system-ui,-apple-system,Roboto,Arial,sans-serif';
+const m = { 7: 11, 8: 11, 9: 11, 10: 12, 11: 13, 12: 13, 13: 14, 15: 17 };
+s = s.replace(/^@import url\('https:\/\/fonts\.googleapis[^\n]*\n/, '');
+s = s.replace(/font-size:(\d+)px/g, (a, n) => `font-size:${m[n] ?? n}px`);
+const sh = { 9: 11, 10: 12, 15: 17, 16: 18, 19: 21, 22: 24, 27: 27 };
+s = s.replace(/font:(\d+) (\d+)px(\/[\d.]+)? (Manrope|'DM Sans')/g, (a, w, n, lh, fam) => `font:${w} ${sh[n] ?? n}px${lh || ''} var(--font)`);
+s = s.replace(`font-family:'DM Sans',sans-serif;`, `--font:${STACK};font-family:var(--font);`);
+s = s.replace('.last-reply{height:24px', '.last-reply{height:26px');
+fs.writeFileSync(f, s);
