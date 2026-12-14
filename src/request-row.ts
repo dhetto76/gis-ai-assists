@@ -26,5 +26,20 @@ export function waitingChip(r: RowFacts): string | undefined {
   return reason && reason.toLowerCase() !== 'waiting for you' ? `Waiting for you · ${reason}` : 'Waiting for you';
 }
 
+export type StateTab = { value: string; label: string; count: number };
+/** The state filter as tabs: All, each state, then Archived. Archived requests count only under Archived. */
+export function stateTabs(requests: RowFacts[]): StateTab[] {
+  const live = requests.filter((r) => !r.archived);
+  const n = (state: string) => live.filter((r) => r.state === state).length;
+  return [
+    { value: 'all', label: 'All', count: live.length },
+    { value: 'waiting-ai', label: 'Waiting for AI', count: n('waiting-ai') },
+    { value: 'waiting-user', label: 'Waiting for you', count: n('waiting-user') },
+    { value: 'running', label: 'Running', count: n('running') },
+    { value: 'closed', label: 'Closed', count: n('closed') },
+    { value: 'archived', label: 'Archived', count: requests.length - live.length },
+  ];
+}
+
 /** Expanded rows: opening one leaves the others as they are. */
 export const toggleExpanded = (expanded: string[], uid: string): string[] => expanded.includes(uid) ? expanded.filter((u) => u !== uid) : [...expanded, uid];
