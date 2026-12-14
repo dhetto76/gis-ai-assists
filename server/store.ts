@@ -3,6 +3,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { config } from './config.js';
 import { checkRunEvidence } from './evidence.js';
+import { RoundRecordSchema, type RoundRecord } from './host-rounds.js';
 import { ActionRecordSchema, ReleaseSchema, ReplySchema, RequestSchema, RequestStatusSchema, RunRecordSchema, type ActionRecord, type Release, type Reply, type Request, type RequestStatus, type RunRecord } from './model.js';
 
 type Collection = 'requests' | 'replies' | 'actions' | 'rounds' | 'runs' | 'releases' | 'status';
@@ -21,6 +22,8 @@ export class FileStore {
   async runs(): Promise<RunRecord[]> { return (await this.listRaw('runs')).map((v) => RunRecordSchema.parse(v)); }
   async statuses(): Promise<RequestStatus[]> { return (await this.listRaw('status')).map((v) => RequestStatusSchema.parse(v)); }
   async releases(): Promise<Release[]> { return (await this.listRaw('releases')).map((v) => ReleaseSchema.parse(v)); }
+  /** The AI host's round records (cost, duration, outcome). A record that does not parse is skipped, not fatal. */
+  async rounds(): Promise<RoundRecord[]> { return (await this.listRaw('rounds')).flatMap((v) => { const r = RoundRecordSchema.safeParse(v); return r.success ? [r.data] : []; }); }
   async append(collection: Collection, record: Record<string, unknown>) {
     await this.init(); const stamp = new Date().toISOString().replace(/[:.]/g, '-'); const uid = String(record.uid || randomUUID());
     const target = path.join(this.root, collection, `${stamp}--${config.machine}--${uid}.json`);

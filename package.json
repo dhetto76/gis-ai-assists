@@ -1,6 +1,6 @@
 {
   "name": "gis-ai-assist",
-  "version": "0.4.11",
+  "version": "0.4.12",
   "private": true,
   "type": "module",
   "scripts": {
@@ -10,6 +10,7 @@
     "build": "tsc -b && vite build",
     "start": "tsx --env-file-if-exists=.env server/index.ts",
     "ai-host": "tsx --env-file-if-exists=.env server/ai-host.ts",
+    "ai-host:status": "tsx --env-file-if-exists=.env server/ai-host.ts --status",
     "test": "vitest run",
     "cli": "tsx --env-file-if-exists=.env server/cli.ts"
   },

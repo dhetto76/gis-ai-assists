@@ -31,6 +31,12 @@ npm run ai-host
 
 The host takes a single-instance lock, performs a catch-up inbox check, listens for content-free `ai-request` signals, runs a periodic fallback check, and writes readable daily logs plus raw round output.
 
+**What the AI is doing.** `logs/AI Host <date>.log` shows each round step by step in plain words, with the machine on every line and where each step's information came from, for example `Looking at picture SS0003.png   <- picture from the asker (via data store)`. Each round ends with its duration, its cost, the AI's summary, and the actions that are waiting for a person on the GIS machines. Claude's full output for the round is in `logs/raw/`.
+
+**Cost.** A round stops at `GIS_AI_ROUND_BUDGET_USD` ($8 by default). With `GIS_AI_DAILY_BUDGET_USD` set, no new round starts once the day's rounds have cost that much. Every round is recorded in `data/rounds/` (time, requests, duration, cost, outcome). A request is never paid for twice in the same state. If a round finishes without answering it, or stops at a limit, the request is held until something about it changes (a follow-up, an action result) or the host restarts. A round that fails on an API or network error is tried again at the next checks, at most `GIS_AI_ROUND_RETRIES` (5) times.
+
+**Chat sessions on the host.** `npm run ai-host:status` says whether the host is running and what today's rounds cost. The `/gis-ai-inbox` command checks it first and leaves the inbox to the host when it is running.
+
 **Turn the relay on.** Without it, a new message waits for the host's next periodic check (up to `GIS_AI_SYNC_INTERVAL_MS`, 3 minutes), and the app has no way to know what the host is doing. Set the same two values in `.env` on the AI host and on every GIS machine, then restart both:
 
 ```
@@ -81,6 +87,8 @@ GIS_AI_AUTO_APPROVE=true                        # optional starting value: let r
 GIS_AI_AUTO_APPROVE_TOOLS=qc.inspect,qc.recheck,gp.describe,migration.validate,migration.reconcile,fs.list,fs.read,gis.query
 GIS_AI_AUTO_APPROVE_ENTERPRISE_WRITES=false     # optional starting value: let ticked writes also edit enterprise (.sde) data
 ```
+
+At most `GIS_AI_AUTO_APPROVE_MAX_PER_REQUEST` (15) actions run by themselves on one request; after that each one waits for a person, which bounds the AI's investigation loop.
 
 Auto-approve can also be turned on or off in the app: **Settings › Auto-approve** (click the machine name at the bottom of the sidebar). Pick which tools it covers there: reads, and writes too if you want them to run by themselves (auto data repair). Ticked GIS writes run by themselves on a file geodatabase; on enterprise data (`.sde`) only when **Include edits to enterprise geodatabases** is also on. Writes to DEFAULT/production stay blocked and app updates always need a person. The choice is saved in `auto-approve.local` (`GIS_AI_AUTO_APPROVE_FILE`, git-ignored, never synced), applies at once, and wins over the `.env` values above. Like allowed folders, only the app on that machine itself (localhost) can change it.
 

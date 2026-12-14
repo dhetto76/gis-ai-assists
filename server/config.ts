@@ -2,7 +2,8 @@ import path from 'node:path';
 
 const asBool = (value: string | undefined, fallback = false) => value == null ? fallback : /^(1|true|yes)$/i.test(value);
 const asInt = (value: string | undefined, fallback: number) => value && Number.isFinite(Number(value)) ? Number(value) : fallback;
-const asList = (value: string | undefined, separator = ',') => (value || '').split(separator).map((v) => v.trim()).filter(Boolean);
+const asNumber = (value: string | undefined, fallback: number) => value && Number.isFinite(Number(value)) && Number(value) >= 0 ? Number(value) : fallback;
+const asList =(value: string | undefined, separator = ',') => (value || '').split(separator).map((v) => v.trim()).filter(Boolean);
 /**
  * A Claude Code permission path for a folder: /rel/** inside the app folder (relative to the project), else
  * //abs/** (on Windows D:\x becomes //d/x).
@@ -19,7 +20,7 @@ export const config = {
   port: asInt(process.env.PORT, 4310),
   machine: process.env.GIS_MACHINE_ID || 'GIS-01',
   user: process.env.GIS_USER || process.env.USERNAME || 'Analyst',
-  version: '0.4.11',
+  version: '0.4.12',
   /** Full path of the Git executable used for every Git command. */
   git: process.env.GIS_AI_GIT || 'C:\\Apps\\PortableGit\\bin\\git.exe',
   dataDir,
@@ -35,7 +36,9 @@ export const config = {
    * Catalogue tools that may run without a click; enterprise (.sde) writes only with enterpriseWrites. These are the
    * starting values; once someone changes auto-approve in Settings, the choice saved in autoApproveFile is used instead.
    */
-  autoApprove: { enabled: asBool(process.env.GIS_AI_AUTO_APPROVE), tools: asList(process.env.GIS_AI_AUTO_APPROVE_TOOLS || 'qc.inspect,qc.recheck,gp.describe,migration.validate,migration.reconcile,fs.list,fs.read,gis.query'), enterpriseWrites: asBool(process.env.GIS_AI_AUTO_APPROVE_ENTERPRISE_WRITES) },
+  autoApprove: { enabled: asBool(process.env.GIS_AI_AUTO_APPROVE), tools: asList(process.env.GIS_AI_AUTO_APPROVE_TOOLS || 'qc.inspect,qc.recheck,gp.describe,migration.validate,migration.reconcile,fs.list,fs.read,gis.query'), enterpriseWrites: asBool(process.env.GIS_AI_AUTO_APPROVE_ENTERPRISE_WRITES),
+    /** At most this many actions are auto-approved on one request; after that each one waits for a person. Bounds the AI's investigation loop. */
+    maxPerRequest: asInt(process.env.GIS_AI_AUTO_APPROVE_MAX_PER_REQUEST, 15) },
   /** Local file holding the auto-approve choice made in the app's Settings › Auto-approve. Never synced. */
   autoApproveFile: path.resolve(process.env.GIS_AI_AUTO_APPROVE_FILE || './auto-approve.local'),
   /**
@@ -58,7 +61,13 @@ export const config = {
       // Pictures the asker attached (npm run cli -- inbox lists them under "pictures"): the round may look at them, nothing else.
       process.env.GIS_AI_HOST_ALLOWED_TOOLS ? [] : [`Read(${permissionPath(path.join(dataDir, 'screenshots'))})`]),
     /** Before each round the host fast-forwards its own code to origin/main and restarts if it changed (only when on main with no local edits). */
-    autoPull: asBool(process.env.GIS_AI_HOST_AUTO_PULL, true) },
+    autoPull: asBool(process.env.GIS_AI_HOST_AUTO_PULL, true),
+    /** A round stops at this cost in US dollars (Claude's --max-budget-usd). 0 = no limit. */
+    roundBudget: asNumber(process.env.GIS_AI_ROUND_BUDGET_USD, 8),
+    /** No new round once this host's rounds cost this much today; the requests wait until tomorrow. 0 = no daily limit. */
+    dailyBudget: asNumber(process.env.GIS_AI_DAILY_BUDGET_USD, 0),
+    /** A request whose round failed (API or network error) is tried again at the next checks, at most this many times. */
+    retries: asInt(process.env.GIS_AI_ROUND_RETRIES, 5) },
   /**
    * Development rounds: when the inbox round asks for new functionality (logs/develop/<id>.json), the host builds it
    * in a separate worktree, tests and builds it itself, then tags and pushes a release to main. A person still

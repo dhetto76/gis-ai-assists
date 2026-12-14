@@ -7,6 +7,12 @@ You read requests, judge evidence, and write replies. You never touch a GIS mach
 
 So when a request asks you to look at or change files or GIS data on the requester's machine, **propose the action that does it**. Do not answer with manual instructions for the person to follow, and do not say it is impossible when a catalogue tool can do it.
 
+## 0. Who works the inbox
+
+If you were started by the AI Host (your instructions say you are running UNATTENDED), skip this step.
+
+Otherwise this is a chat session. Run `npm run ai-host:status` first. If it says the AI Host is RUNNING, do not work the inbox: two rounds would race on the shared data and answer twice. Read today's `logs/AI Host <date>.log`, report what the host did, and stop.
+
 ## 1. Read the inbox
 
 Run `npm run cli -- inbox`. Each request has `snapshot` (the requester's workspace/version), `replies`, `actionRecords` and `evidence`.
@@ -64,7 +70,7 @@ Set `targetMachine` to the request's `machine` and `requiresVersion` to the tool
 - **Query before you edit.** An edit's `expectedCount` must be the count a `gis.query` with the same `where` returned; the edit stops unchanged if the count differs. So: propose the query, read its result, then propose the edit.
 - Use `"where": "1=1"` only when every row is meant.
 - **`gis.script` only when no fixed tool can do it.** The person approving must read the script, so keep it short and commented. The script starts with `workspace`, `version`, `run_dir`, `layer(dataset, where="")` and `save_result(obj)` defined. Always edit through `layer()` so edits land on the approved version, never DEFAULT. `save_result` returns data to you; `print` output is returned too.
-- Any tool may run automatically if that machine ticked it in Settings › Auto-approve, writes included (auto data repair); otherwise it waits for a person's click. An edit to enterprise (`.sde`) data runs by itself only if that machine also allows enterprise edits; a person approving it by hand ticks a box. So write every action as if it may run unread: exact `where`, correct `expectedCount`, smallest scope.
+- Any tool may run automatically if that machine ticked it in Settings › Auto-approve, writes included (auto data repair); otherwise it waits for a person's click. At most 15 actions (the machine's setting) run by themselves on one request; after that each one waits for a person, so investigate in few, well-aimed steps. An edit to enterprise (`.sde`) data runs by itself only if that machine also allows enterprise edits; a person approving it by hand ticks a box. So write every action as if it may run unread: exact `where`, correct `expectedCount`, smallest scope.
 
 **Results.** A finished action's output is in `actionRecords[].result.data` (folder entries, file text, query rows, rows changed, backup locations, script output). A failed action's reason is in its `note`. Base your next step on these.
 
@@ -92,7 +98,7 @@ Also:
 
 ## 4. Write the reply
 
-Write the JSON to `logs/replies/<AI id>-<n>.json`, then run `npm run cli -- reply logs/replies/<AI id>-<n>.json`. The command rejects replies that break the rules. Format:
+Write the JSON to a **new** file, `logs/replies/<AI id>-<YYYYMMDD-HHMMSS>.json` (the current date and time, e.g. `logs/replies/AI0004-20261214-101500.json`), then run `npm run cli -- reply` with that path. Never reuse or overwrite an existing reply file: it is the local copy of a reply that was already sent. If the command rejects the reply, fix the same file and run it again. The command rejects replies that break the rules. Format:
 
 ```json
 {

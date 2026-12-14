@@ -85,7 +85,7 @@ function AutoApproveSection({ notify }: SectionProps) {
   const writesTicked = tools.some((t) => data?.eligible.find((e) => e.name === t)?.mode === 'write');
   return <div className="auto-approve-section">
     <h3>Auto-approve</h3>
-    <p className="section-intro">When on, the actions ticked below start by themselves on this machine, without anyone clicking Approve. GIS actions run on the workspace and version last approved by hand; if there is none yet, they wait for a person.</p>
+    <p className="section-intro">When on, the actions ticked below start by themselves on this machine, without anyone clicking Approve. GIS actions run on the workspace and version last approved by hand; if there is none yet, they wait for a person.{data?.maxPerRequest ? ` At most ${data.maxPerRequest} actions run by themselves on one request; after that each one waits for a person.` : ''}</p>
     {data && !data.canEdit && <p className="form-warn"><CircleAlert size={13}/> View only. Change auto-approve in the app on {data.machine} itself (localhost).</p>}
     <label className="switch-row"><input type="checkbox" checked={enabled} disabled={readOnly} onChange={(e) => setEnabled(e.target.checked)}/><span className="switch" aria-hidden/><span><b>{enabled ? 'Auto-approve is on' : 'Auto-approve is off'}</b><small>{data?.source === 'env' ? 'Using the starting value from .env until you save here.' : data?.updatedAt ? `Saved by ${data.updatedBy || 'someone'} on ${new Date(data.updatedAt).toLocaleString()}.` : ''}</small></span></label>
     <h4>Reads</h4>

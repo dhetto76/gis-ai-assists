@@ -112,7 +112,7 @@ app.post('/api/allowed-folders/remove', asyncRoute(async (req, res) => {
  * included. Anyone may look; only a person in this machine's own app may change it. Turning it on starts waiting
  * eligible actions at once.
  */
-const autoApproveView = (req: express.Request) => ({ ...autoApprove.state(), canEdit: isLocalUi(req), machine: config.machine });
+const autoApproveView = (req: express.Request) => ({ ...autoApprove.state(), canEdit: isLocalUi(req), machine: config.machine, maxPerRequest: config.autoApprove.maxPerRequest });
 app.get('/api/auto-approve', (req, res) => res.json(autoApproveView(req)));
 app.post('/api/auto-approve', asyncRoute(async (req, res) => {
   if (!localOnly(req, res, 'Auto-approve')) return;

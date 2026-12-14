@@ -54,6 +54,9 @@ export async function cancelDependents(requestUid: string) {
   }
 }
 
+/** Actions on one request that started without a click (BRD FR-46: the per-request cap bounds the AI's loop). */
+export const autoApprovedCount = (records: ActionRecord[]) => new Set(records.filter((r) => r.state === 'approved' && r.approval === 'auto').map((r) => r.actionAid)).size;
+
 /**
  * Starts actions whose tool is ticked in Settings › Auto-approve, without a click. GIS actions need a resolvable
  * workspace; if none can be resolved the action waits for a person. A write on enterprise data (.sde) also needs
@@ -68,6 +71,8 @@ export async function autoApproveSweep(notify: () => void, log: (line: string) =
       const key = `${request.uid}/${action.aid}`; if (tried.has(key)) continue;
       if (request.actionRecords.some((r) => r.actionAid === action.aid)) continue; // auto never retries; a person does
       if (startBlocker(action, request.actionRecords)) continue;
+      const cap = autoApprovedCount(request.actionRecords) >= config.autoApprove.maxPerRequest;
+      if (cap) { tried.add(key); log(`Auto-approve ${request.id}/${action.aid}: ${config.autoApprove.maxPerRequest} actions were already auto-approved on this request; waiting for a person.`); continue; }
       const resolved = needsWorkspace(action) ? resolveAutoTarget(allRecords, request.uid, config.machine, config.user, request.snapshot) : { target: FILES_TARGET, source: 'chosen' as const };
       tried.add(key);
       if (!resolved.target) { log(`Auto-approve ${request.id}/${action.aid}: ${resolved.reason}`); continue; }
