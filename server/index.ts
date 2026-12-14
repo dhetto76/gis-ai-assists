@@ -12,12 +12,25 @@ import { adapter } from './adapter.js';
 import { autoApproveSweep, cancelDependents, executeAction } from './runner.js';
 import { publishRuns } from './runs.js';
 import { syncData } from './git-sync.js';
+import { appLockPath, takeLock } from './instance-lock.js';
+import { readFileSync, unlinkSync } from 'node:fs';
 import { categorize, ReplySchema, RequestSchema, RequestStatusSchema, type Action, type Release } from './model.js';
 import { installRelease, latestTagRelease, restartApp } from './self-update.js';
 import { isEnterpriseWrite, versionAtLeast } from './actions.js';
 import { allowedFolders, isLocalUi, localDrives } from './allowed-folders.js';
 import { autoApprove } from './auto-approve.js';
 import { checkScreenshots, saveScreenshot, screenshotPath, SCREENSHOT_NAME } from './screenshots.js';
+
+// One copy of the app per data folder: two would sync the same Git folder at once (leaving stale Git locks that stop
+// every later sync) and run each approved action twice.
+const appLock = await takeLock(appLockPath(config.dataDir), `http://localhost:${config.port}`);
+if ('holder' in appLock) {
+  console.error(`GIS AI Assist is already running on this machine (process ${appLock.holder.pid}${appLock.holder.since ? `, started ${appLock.holder.since}` : ''}) with the same data folder.`);
+  console.error(`Use that copy${appLock.holder.note ? ` at ${appLock.holder.note}` : ''}, or close its window first. This copy will not start.`);
+  process.exit(1);
+}
+process.on('exit', () => { try { if (readFileSync(appLockPath(config.dataDir), 'utf8').split('\n')[0] === String(process.pid)) unlinkSync(appLockPath(config.dataDir)); } catch { /* already gone */ } });
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGBREAK'] as const) process.on(signal, () => process.exit(0));
 
 const app = express(); const clients = new Set<express.Response>();
 app.use(cors());
@@ -31,15 +44,19 @@ const broadcast = (event = 'change') => { for (const client of clients) client.w
  * and the app pulls on a timer; when a pull brings new data (e.g. an AI reply), open pages refresh.
  */
 let syncTimer: NodeJS.Timeout | undefined;
-let lastSync: { at?: string; ok?: boolean; warnings: string[] } = { warnings: [] };
+/** The last sync, plus how many syncs in a row have failed and since when (shown on the page from two failures on). */
+let lastSync: { at?: string; ok?: boolean; warnings: string[]; failures: number; failingSince?: string } = { warnings: [], failures: 0 };
 const scheduleSync = (delay = 1500) => { if (!config.gitSync.enabled) return; clearTimeout(syncTimer); syncTimer = setTimeout(() => void runSync(), delay); };
 async function runSync() {
   const result = await syncData(config.dataDir, { message: `GIS AI Assist (${config.machine})`, machine: config.machine });
-  lastSync = { at: new Date().toISOString(), ok: result.ok, warnings: result.warnings };
+  const at = new Date().toISOString(); const failed = !result.ok || result.warnings.length > 0;
+  const wasShown = lastSync.failures >= 2;
+  lastSync = { at, ok: result.ok, warnings: result.warnings, failures: failed ? lastSync.failures + 1 : 0, failingSince: failed ? lastSync.failingSince ?? at : undefined };
   for (const note of result.notes) console.log(`Sync: ${note}`);
   for (const warning of result.warnings) console.warn(warning);
   if (result.pushed) await publish('ai-request'); // signal only once the data is on the remote
   if (result.pulled) broadcast();
+  if (wasShown !== (lastSync.failures >= 2)) broadcast('host'); // the page shows or clears the sync problem
 }
 /** A local change: refresh open pages and share it. */
 const emit = (event = 'change') => { broadcast(event); scheduleSync(); };

@@ -1,4 +1,5 @@
-import { mkdir, open, appendFile, readFile, writeFile, unlink } from 'node:fs/promises';
+import { mkdir, appendFile, writeFile } from 'node:fs/promises';
+import { lockHolder as holderOf, takeLock } from './instance-lock.js';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -15,9 +16,7 @@ import { RoundGate, requestMark, spentOn, waitingOnPeople, type RoundRecord } fr
 const logDir = path.resolve('logs'); const rawDir = path.join(logDir, 'raw'); const lockPath = path.resolve('server/.ai-host.lock');
 const dayLog = () => path.join(logDir, `AI Host ${new Date().toISOString().slice(0, 10)}.log`);
 
-/** Is the process that wrote the lock still running? */
-const alive = (pid: number) => { if (!pid) return false; try { process.kill(pid, 0); return true; } catch (e) { return (e as NodeJS.ErrnoException).code === 'EPERM'; } };
-const lockHolder = async () => { const [pid, since] = (await readFile(lockPath, 'utf8').catch(() => '')).split('\n'); return alive(Number(pid)) ? { pid: Number(pid), since } : undefined; };
+const lockHolder = () => holderOf(lockPath);
 const todaysCost = async () => spentOn(await store.rounds().catch(() => []), config.machine);
 const money = (n: number) => `$${n.toFixed(2)}`;
 const limits = () => `${config.host.roundBudget ? `${money(config.host.roundBudget)} per round` : 'no round cost limit'} (GIS_AI_ROUND_BUDGET_USD), ${config.host.dailyBudget ? `${money(config.host.dailyBudget)} per day` : 'no daily limit'} (GIS_AI_DAILY_BUDGET_USD), ${Math.round(config.host.timeout / 60000)} min per round`;
@@ -35,16 +34,11 @@ if (process.argv.includes('--status')) {
 }
 
 await mkdir(rawDir, { recursive: true });
-let lock: Awaited<ReturnType<typeof open>>;
-try { lock = await open(lockPath, 'wx'); }
-catch {
-  // A lock left behind by a host that was killed (e.g. Ctrl+C on Windows skips the cleanup) is taken over.
-  const holder = await lockHolder();
-  if (holder) { console.error(`AI Host is already running (process ${holder.pid}).`); process.exit(1); }
-  console.log('Removing a stale lock left by an AI Host that is no longer running.');
-  await unlink(lockPath).catch(() => {}); lock = await open(lockPath, 'wx');
-}
-await lock.write(`${process.pid}\n${new Date().toISOString()}`);
+// A lock left behind by a host that was killed (e.g. Ctrl+C on Windows skips the cleanup) is taken over.
+const taken = await takeLock(lockPath);
+if ('holder' in taken) { console.error(`AI Host is already running (process ${taken.holder.pid}).`); process.exit(1); }
+if (taken.tookStale) console.log('Removed a stale lock left by an AI Host that is no longer running.');
+const lock = taken.lock;
 
 /**
  * The readable log (FR-35): one file per day, every line with the time and the machine doing the work, steps indented
@@ -86,7 +80,7 @@ async function round(trigger: string) {
   try {
     if (config.host.autoPull) {
       const own = await pullOwnCode(); if (own.note) await log(own.note);
-      if (own.changed) { await lock.close(); await unlink(lockPath).catch(() => {}); await restartApp('AI Host code was updated.'); }
+      if (own.changed) { await lock.release(); await restartApp('AI Host code was updated.'); }
     }
     await sync(`AI host sync (${config.machine})`);
     const waiting = await waitingForAi(); const { todo, held } = gate.select(waiting);
@@ -182,7 +176,7 @@ async function record(fields: Omit<RoundRecord, 'uid' | 'host' | 'version'>) {
   await store.append('rounds', entry).catch((e) => log(`(Could not write the round record: ${e instanceof Error ? e.message : e})`, 1));
 }
 
-const abort = new AbortController(); const shutdown = async () => { abort.abort(); await log('AI Host stopped.'); await lock.close(); await unlink(lockPath).catch(() => {}); process.exit(0); };
+const abort = new AbortController(); const shutdown = async () => { abort.abort(); await log('AI Host stopped.'); await lock.release(); process.exit(0); };
 process.on('SIGINT', () => void shutdown()); process.on('SIGTERM', () => void shutdown());
 await log('');
 await log(`===== AI Host started on ${config.machine} (version ${config.version}) =====`);

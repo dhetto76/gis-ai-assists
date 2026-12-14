@@ -2,14 +2,18 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Activity, Archive, ArchiveRestore, Bot, Check, ChevronLeft, CircleAlert, CircleCheck, Clock3, CornerDownRight, Filter, FolderOpen, HardDrive, Layers3, LockOpen, Map, MessageSquarePlus, Radio, RefreshCw, RotateCcw, Search, Send, Settings, ShieldCheck, Sparkles, X } from 'lucide-react';
 import { api } from './api';
 import type { Action, ActionRecord, AllowedFolders, Health, Pack, Release, Reply, Request, Tool } from './types';
+import { syncProblem } from './sync-status';
 import { AttachButton, MAX_PICTURES, PictureTray, SentPictures, usePictures } from './pictures';
 import { SettingsPanel, type SectionId } from './settings';
 
 /** What an action card needs to know about the machine this page runs on. */
-type Here = { machine: string; allowedFolders?: number; openFolders: () => void; host?: Health['host'] };
+type Here = { machine: string; allowedFolders?: number; openFolders: () => void; host?: Health['host']; sync?: Health['sync'] };
 const clock = (iso?: string) => iso ? new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
-/** What a waiting request tells the person, from the AI host's relay status. */
-function hostLine(host?: Health['host']): { title: string; detail: string } {
+
+/** What a waiting request tells the person, from the AI host's relay status (or the sync problem that hides its replies). */
+function hostLine(host?: Health['host'], sync?: Health['sync']): { title: string; detail: string } {
+  const problem = syncProblem(sync);
+  if (problem) return { title: 'Replies cannot arrive: sync is failing', detail: `Since ${clock(problem.since)} this machine cannot sync the shared data: ${problem.cause}. The AI host may already have answered; the answer shows here as soon as sync works again. Close any second copy of the app; a stale Git lock is removed automatically after a couple of minutes.` };
   switch (host?.state) {
     case 'answering': return { title: 'AI is answering now', detail: `The AI host started a round at ${clock(host.since)}. Replies usually arrive within a minute or two.` };
     case 'building': return { title: 'AI host is building a new version', detail: `Since ${clock(host.since)}. Building and testing takes 10–20 minutes; this message is answered right after, or sooner if it was sent before the build started.` };
@@ -68,7 +72,8 @@ export function App() {
         <div className="head-actions"><button className="latest-button" disabled={!latestOverall} onClick={openLatest} title={latestOverall ? `${latestOverall.request.id} · ${formatDate(latestOverall.reply.at)}` : 'No replies yet'}><CornerDownRight size={16}/> Latest reply</button><button className="icon-button" onClick={() => void refresh()} title="Refresh"><RefreshCw size={18}/></button></div></header>
       {health.release && <UpdateBanner release={health.release} current={health.version} notify={notify}/>}
       <section className="stat-strip">
-        <Stat icon={<Bot/>} value={counts.ai} label="Waiting for AI" tone="violet"/><Stat icon={<Clock3/>} value={counts.you} label="Waiting for you" tone="amber"/><Stat icon={<Activity/>} value={counts.running} label="Running now" tone="blue"/><div className="relay-card"><span className="pulse"/><div><b>Delivery active</b><small>{health.relay === 'connected' ? 'Replies arrive by push' : 'Using 3-minute fallback sync'}</small></div></div>
+        <Stat icon={<Bot/>} value={counts.ai} label="Waiting for AI" tone="violet"/><Stat icon={<Clock3/>} value={counts.you} label="Waiting for you" tone="amber"/><Stat icon={<Activity/>} value={counts.running} label="Running now" tone="blue"/>{syncProblem(health.sync) ? <div className="relay-card failing" title={syncProblem(health.sync)?.detail}><span className="pulse"/><div><b>Sync failing since {clock(syncProblem(health.sync)?.since)}</b><small>Replies cannot arrive: {syncProblem(health.sync)?.cause}.</small></div></div>
+          : <div className="relay-card"><span className="pulse"/><div><b>Delivery active</b><small>{health.relay === 'connected' ? 'Replies arrive by push' : 'Using 3-minute fallback sync'}</small></div></div>}
       </section>
       <section className="workspace">
         <div className={`list-panel ${current ? 'has-detail' : ''}`}>
@@ -78,7 +83,7 @@ export function App() {
           {machineFilter !== 'all' && <div className="filter-banner"><Filter size={14}/><span><b>Filtered</b> to machine {machineFilter} · showing {filtered.length} of {requests.length} requests</span><button onClick={() => setMachineFilter('all')}>Show all machines</button></div>}
           <div className="request-list">{loading ? <Empty text="Loading requests…"/> : filtered.length === 0 ? <Empty text="No requests match this view."/> : filtered.map((r) => <RequestRow key={r.uid} request={r} active={selected === r.uid} pack={packs.find((p) => p.id === r.pack)?.name || r.pack} onClick={() => setSelected(r.uid)}/>)}</div>
         </div>
-        {current ? <RequestDetail key={current.uid} request={current} pack={packs.find((p) => p.id === current.pack)} tools={packs.flatMap((p) => p.tools || [])} flash={flash?.requestUid === current.uid ? flash : undefined} onClose={() => setSelected(undefined)} notify={notify} here={{ machine: health.machine, allowedFolders: health.allowedFolders, openFolders: () => setSettings('folders'), host: health.host }}/> : <div className="detail-empty"><Sparkles/><h2>Select a request</h2><p>Review its context, AI conclusion, and proposed actions.</p></div>}
+        {current ? <RequestDetail key={current.uid} request={current} pack={packs.find((p) => p.id === current.pack)} tools={packs.flatMap((p) => p.tools || [])} flash={flash?.requestUid === current.uid ? flash : undefined} onClose={() => setSelected(undefined)} notify={notify} here={{ machine: health.machine, allowedFolders: health.allowedFolders, openFolders: () => setSettings('folders'), host: health.host, sync: health.sync }}/> : <div className="detail-empty"><Sparkles/><h2>Select a request</h2><p>Review its context, AI conclusion, and proposed actions.</p></div>}
       </section>
     </main>
     {creating && <NewRequest packs={packs} onClose={() => setCreating(false)} onCreated={() => { setCreating(false); void refresh(); }}/>} {settings && <SettingsPanel machine={health.machine} initial={settings} onClose={() => { setSettings(undefined); void refresh(); }} notify={notify}/>} {toast && <div className="toast"><Check size={17}/>{toast}</div>}
@@ -105,7 +110,7 @@ function RequestDetail({ request, pack, tools, flash, onClose, notify, here }: {
         {request.replies.map((reply) => reply.via === 'person'
           ? <div id={`reply-${reply.uid}`} className="timeline-item user" key={reply.uid}><div className="timeline-dot">{reply.by.slice(0,1)}</div><div className="message follow-up"><div className="message-meta"><b>{reply.by}</b><span>{formatDate(reply.at)} · follow-up</span></div>{(reply.message || !reply.screenshots?.length) && <p>{reply.message || reply.sections.conclusion}</p>}<SentPictures names={reply.screenshots}/></div></div>
           : <div id={`reply-${reply.uid}`} className={`timeline-item ai ${flashing === reply.uid ? 'flash' : ''}`} key={reply.uid}><div className="timeline-dot"><Bot size={17}/></div><div className="message ai-message"><div className="message-meta"><b>AI Assist</b><span>{formatDate(reply.at)} · v{reply.version}{reply.format === 'legacy' ? ' · earlier format' : ''}</span></div><ReplyView reply={reply}/>{reply.actions.map((action) => <ActionCard key={action.aid} request={request} action={action} tool={tools.find((t) => t.name === action.tool)} notify={notify} here={here}/>)}</div></div>)}
-        {open && (!latest || awaitingAi) && <div className="thinking"><span className="thinking-orb"><Bot size={17}/></span><div><b>{hostLine(here.host).title}</b><p>{hostLine(here.host).detail}</p></div><span className="dots"><i/><i/><i/></span></div>}</div></div>
+        {open && (!latest || awaitingAi) && <div className="thinking"><span className="thinking-orb"><Bot size={17}/></span><div><b>{hostLine(here.host, here.sync).title}</b><p>{hostLine(here.host, here.sync).detail}</p></div><span className="dots"><i/><i/><i/></span></div>}</div></div>
     {open && <FollowUp request={request} notify={notify}/>}
     <footer className="detail-footer"><span><ShieldCheck size={15}/> Append-only audit trail</span><span>Created {formatDate(request.createdAt)}</span></footer>
   </article>;
