@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Activity, Archive, ArchiveRestore, Bot, Check, ChevronLeft, CircleAlert, CircleCheck, Clock3, CornerDownRight, Filter, FolderOpen, HardDrive, Layers3, LockOpen, Map, MessageSquarePlus, Radio, RefreshCw, RotateCcw, Search, Send, Settings, ShieldCheck, Sparkles, X } from 'lucide-react';
+import { Activity, Archive, ArchiveRestore, Bot, Check, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, Clock3, Copy, CornerDownRight, Filter, Lock, FolderOpen, HardDrive, Layers3, LockOpen, Map, MessageSquarePlus, Radio, RefreshCw, RotateCcw, Search, Send, Settings, ShieldCheck, Sparkles, X } from 'lucide-react';
 import { api } from './api';
 import type { Action, ActionRecord, AllowedFolders, Health, Pack, Release, Reply, Request, Tool } from './types';
 import { syncProblem } from './sync-status';
 import { AttachButton, MAX_PICTURES, PictureTray, SentPictures, usePictures } from './pictures';
 import { SettingsPanel, type SectionId } from './settings';
+import { rowPill, sourceChip, toggleExpanded, waitingChip } from './request-row';
 
 /** What an action card needs to know about the machine this page runs on. */
 type Here = { machine: string; allowedFolders?: number; openFolders: () => void; host?: Health['host']; sync?: Health['sync'] };
@@ -33,7 +34,8 @@ type Flash = { requestUid: string; replyUid: string; nonce: number };
 
 export function App() {
   const [requests, setRequests] = useState<Request[]>([]); const [packs, setPacks] = useState<Pack[]>([]); const [health, setHealth] = useState<Health>({ version: '', machine: '', user: '', relay: '', autoApprove: { enabled: false, tools: [] } });
-  const [selected, setSelected] = useState<string>(); const [creating, setCreating] = useState(false); const [query, setQuery] = useState(''); const [stateFilter, setStateFilter] = useState('all'); const [machineFilter, setMachineFilter] = useState('all');
+  /** Rows opened in place (by uid). Kept across refreshes; several may be open at once. */
+  const [expanded, setExpanded] = useState<string[]>([]); const [creating, setCreating] = useState(false); const [query, setQuery] = useState(''); const [stateFilter, setStateFilter] = useState('all'); const [machineFilter, setMachineFilter] = useState('all');
   const [loading, setLoading] = useState(true); const [toast, setToast] = useState(''); const [flash, setFlash] = useState<Flash>(); const [settings, setSettings] = useState<SectionId>();
   const notify = useCallback((m: string) => { setToast(m); setTimeout(() => setToast(''), 2600); }, []);
   /** The app version this page was loaded from. When the app comes back on another version (an update), the page reloads. */
@@ -41,7 +43,7 @@ export function App() {
   const refresh = useCallback(async () => { try { const [r, p, h] = await Promise.all([api.requests(), api.packs(), api.health()]);
     if (h.version && pageVersion.current && h.version !== pageVersion.current) { window.location.reload(); return; }
     if (h.version) pageVersion.current = h.version;
-    setRequests(r); setPacks(p); setHealth(h); setSelected((s) => s ?? r[0]?.uid); } finally { setLoading(false); } }, []);
+    setRequests(r); setPacks(p); setHealth(h); } finally { setLoading(false); } }, []);
   useEffect(() => { void refresh(); const events = new EventSource('/api/events'); events.addEventListener('change', () => { void refresh(); notify('Activity updated'); }); events.addEventListener('ready', () => void refresh()); events.addEventListener('host', () => void api.health().then(setHealth).catch(() => undefined));
     // The host's status ages (idle → offline) without any event, so look again now and then.
     const tick = setInterval(() => void api.health().then(setHealth).catch(() => undefined), 60_000); return () => { clearInterval(tick); events.close(); }; }, [refresh, notify]);
@@ -49,14 +51,16 @@ export function App() {
   /** Archived requests show only under the "Archived" filter; every other view leaves them out. */
   const matches = useCallback((r: Request, q = query, s = stateFilter, m = machineFilter) => (s === 'archived' ? !!r.archived : !r.archived && (s === 'all' || r.state === s)) &&(m === 'all' || r.machine === m) && `${r.id} ${r.question} ${r.pack} ${scopeOf(r) || ''}`.toLowerCase().includes(q.toLowerCase()), [query, stateFilter, machineFilter]);
   const filtered = useMemo(() => requests.filter((r) => matches(r)), [requests, matches]);
-  const current = requests.find((r) => r.uid === selected);
+  const toggle = useCallback((uid: string) => setExpanded((e) => toggleExpanded(e, uid)), []);
+  const notifyCopy = useCallback((id: string) => void copyText(id).then((ok) => notify(ok ? `${id} copied` : `Could not copy ${id}`)), [notify]);
   const counts = { ai: requests.filter((r) => r.state === 'waiting-ai').length, you: requests.filter((r) => r.state === 'waiting-user').length, running: requests.filter((r) => r.state === 'running').length };
   const latestOverall = useMemo(() => requests.flatMap((r) => r.replies.filter((reply) => reply.via !== 'person').map((reply) => ({ request: r, reply }))).sort((a, b) => b.reply.at.localeCompare(a.reply.at))[0], [requests]);
 
   const openLatest = () => {
     if (!latestOverall) return;
     if (!matches(latestOverall.request)) { setQuery(''); setStateFilter('all'); setMachineFilter('all'); }
-    setSelected(latestOverall.request.uid); setFlash({ requestUid: latestOverall.request.uid, replyUid: latestOverall.reply.uid, nonce: Date.now() });
+    const uid = latestOverall.request.uid; setExpanded((e) => e.includes(uid) ? e : [...e, uid]);
+    setFlash({ requestUid: latestOverall.request.uid, replyUid: latestOverall.reply.uid, nonce: Date.now() });
   };
 
   return <div className="shell">
@@ -76,14 +80,16 @@ export function App() {
           : <div className="relay-card"><span className="pulse"/><div><b>Delivery active</b><small>{health.relay === 'connected' ? 'Replies arrive by push' : 'Using 3-minute fallback sync'}</small></div></div>}
       </section>
       <section className="workspace">
-        <div className={`list-panel ${current ? 'has-detail' : ''}`}>
+        <div className="list-panel">
           <div className="toolbar"><div className="search"><Search size={17}/><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search requests…"/></div>
             <select value={stateFilter} onChange={(e) => setStateFilter(e.target.value)}><option value="all">All states</option><option value="waiting-ai">Waiting for AI</option><option value="waiting-user">Waiting for you</option><option value="running">Running</option><option value="closed">Closed</option><option value="archived">Archived ({requests.filter((r) => r.archived).length})</option></select>
             <select value={machineFilter} onChange={(e) => setMachineFilter(e.target.value)} title="Machine"><option value="all">All machines</option>{machines.map((m) => <option key={m} value={m}>{m}</option>)}</select></div>
           {machineFilter !== 'all' && <div className="filter-banner"><Filter size={14}/><span><b>Filtered</b> to machine {machineFilter} · showing {filtered.length} of {requests.length} requests</span><button onClick={() => setMachineFilter('all')}>Show all machines</button></div>}
-          <div className="request-list">{loading ? <Empty text="Loading requests…"/> : filtered.length === 0 ? <Empty text="No requests match this view."/> : filtered.map((r) => <RequestRow key={r.uid} request={r} active={selected === r.uid} pack={packs.find((p) => p.id === r.pack)?.name || r.pack} onClick={() => setSelected(r.uid)}/>)}</div>
+          <div className="request-list">{loading ? <Empty text="Loading requests…"/> : filtered.length === 0 ? <Empty text="No requests match this view."/> : filtered.map((r) => { const open = expanded.includes(r.uid); return <div key={r.uid} id={`row-${r.uid}`} className={`request-item${open ? ' open' : ''}`}>
+            <RequestRow request={r} open={open} pack={packs.find((p) => p.id === r.pack)?.name || r.pack} onToggle={() => toggle(r.uid)} onCopy={() => notifyCopy(r.id)}/>
+            {open && <div className="row-detail"><RequestDetail request={r} pack={packs.find((p) => p.id === r.pack)} tools={packs.flatMap((p) => p.tools || [])} flash={flash?.requestUid === r.uid ? flash : undefined} onClose={() => toggle(r.uid)} notify={notify} here={{ machine: health.machine, allowedFolders: health.allowedFolders, openFolders: () => setSettings('folders'), host: health.host, sync: health.sync }}/></div>}
+          </div>; })}</div>
         </div>
-        {current ? <RequestDetail key={current.uid} request={current} pack={packs.find((p) => p.id === current.pack)} tools={packs.flatMap((p) => p.tools || [])} flash={flash?.requestUid === current.uid ? flash : undefined} onClose={() => setSelected(undefined)} notify={notify} here={{ machine: health.machine, allowedFolders: health.allowedFolders, openFolders: () => setSettings('folders'), host: health.host, sync: health.sync }}/> : <div className="detail-empty"><Sparkles/><h2>Select a request</h2><p>Review its context, AI conclusion, and proposed actions.</p></div>}
       </section>
     </main>
     {creating && <NewRequest packs={packs} onClose={() => setCreating(false)} onCreated={() => { setCreating(false); void refresh(); }}/>} {settings && <SettingsPanel machine={health.machine} initial={settings} onClose={() => { setSettings(undefined); void refresh(); }} notify={notify}/>} {toast && <div className="toast"><Check size={17}/>{toast}</div>}
@@ -93,7 +99,28 @@ export function App() {
 function Stat({ icon, value, label, tone }: { icon: React.ReactNode; value: number; label: string; tone: string }) { return <div className={`stat ${tone}`}><div className="stat-icon">{icon}</div><div><b>{value}</b><span>{label}</span></div></div>; }
 function Empty({ text }: { text: string }) { return <div className="empty"><Sparkles size={24}/><p>{text}</p></div>; }
 function ScopeTag({ value }: { value?: string }) { return value ? <span className="scope-tag" title="Scope unit">{value}</span> : null; }
-function RequestRow({ request, active, pack, onClick }: { request: Request; active: boolean; pack: string; onClick: () => void }) { const meta = stateMeta[request.state] || stateMeta.closed; return <button className={`request-row ${active ? 'active' : ''}`} onClick={onClick}><div className="row-top"><span className="row-id"><code>{request.id}</code><ScopeTag value={scopeOf(request)}/></span><span className={`badge ${meta.tone}`}><i/>{meta.label}</span></div><h3>{request.question}</h3><div className="row-meta"><span>{pack}</span><i/><span>{request.machine}</span><i/><span>{relative(request.createdAt)}</span>{request.replies.length > 0 && <><i/><span>{request.replies.length} repl{request.replies.length === 1 ? 'y' : 'ies'}</span></>}</div><div className="waiting"><Clock3 size={14}/>{request.waitingReason}</div></button>; }
+const pillIcon = { answered: CircleCheck, open: Clock3, closed: Lock, archived: Archive } as const;
+/** One line per request: chevron, id (copy), state pill, source / waiting chips, scope and question. Click to open it in place. */
+function RequestRow({ request, open, pack, onToggle, onCopy }: { request: Request; open: boolean; pack: string; onToggle: () => void; onCopy: () => void }) {
+  const pill = rowPill(request); const Icon = pillIcon[pill.kind]; const source = sourceChip(request.source); const waiting = waitingChip(request); const scope = scopeOf(request);
+  const replies = request.replies.length;
+  const info = [stateMeta[request.state]?.label, pack, request.machine, relative(request.createdAt), replies && `${replies} repl${replies === 1 ? 'y' : 'ies'}`].filter(Boolean).join(' · ');
+  return <div className="request-row" onClick={onToggle} title={info}>
+    <button type="button" className="row-chevron" aria-expanded={open} aria-label={open ? `Collapse ${request.id}` : `Expand ${request.id}`} onClick={(e) => { e.stopPropagation(); onToggle(); }}>{open ? <ChevronDown size={15}/> : <ChevronRight size={15}/>}</button>
+    <span className="row-id-pill"><code>{request.id}</code><button type="button" title={`Copy ${request.id}`} aria-label={`Copy ${request.id}`} onClick={(e) => { e.stopPropagation(); onCopy(); }}><Copy size={12}/></button></span>
+    <span className={`row-pill ${pill.tone}`}><Icon size={13}/>{pill.label}</span>
+    {source && <span className="row-chip">{source}</span>}
+    {waiting && <span className="row-chip waiting-chip" title={request.waitingReason}>{waiting}</span>}
+    <span className="row-question">{scope && <>{scope} — </>}{request.question}</span>
+  </div>;
+}
+
+/** Copies text; falls back to a hidden text box where the Clipboard API is not allowed (plain http on another machine). */
+async function copyText(text: string): Promise<boolean> {
+  try { await navigator.clipboard.writeText(text); return true; } catch { /* fall back below */ }
+  const box = document.createElement('textarea'); box.value = text; box.style.position = 'fixed'; box.style.opacity = '0'; document.body.appendChild(box); box.select();
+  try { return document.execCommand('copy'); } catch { return false; } finally { box.remove(); }
+}
 
 function RequestDetail({ request, pack, tools, flash, onClose, notify, here }: { request: Request; pack?: Pack; tools: Tool[]; flash?: Flash; onClose: () => void; notify: (s: string) => void; here: Here }) {
   const latest = request.replies.filter((r) => r.via !== 'person').at(-1); const [flashing, setFlashing] = useState<string>();

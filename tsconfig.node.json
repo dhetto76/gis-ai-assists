@@ -10,5 +10,5 @@
     "types": ["node"],
     "noEmit": true
   },
-  "include": ["server", "vite.config.ts", "src/sync-status.ts", "src/types.ts"]
+  "include": ["server", "vite.config.ts", "src/sync-status.ts", "src/request-row.ts","src/types.ts"]
 }

@@ -1,0 +1,30 @@
+/** What one line of the request list shows: the state pill and the small chips before the question. */
+/** The parts of a request a row looks at. */
+type RowFacts = { state: string; archived?: boolean; closed?: boolean; waitingReason?: string };
+
+export type RowPill = { kind: 'answered' | 'open' | 'closed' | 'archived'; label: string; tone: string };
+
+/** Answered (green), Open (amber: waiting for the AI or for you, or running), Closed (blue), Archived (grey). */
+export function rowPill(r: RowFacts): RowPill {
+  if (r.archived) return { kind: 'archived', label: 'Archived', tone: 'slate' };
+  if (r.closed || r.state === 'closed') return { kind: 'closed', label: 'Closed', tone: 'blue' };
+  if (r.state === 'answered') return { kind: 'answered', label: 'Answered', tone: 'green' };
+  return { kind: 'open', label: 'Open', tone: 'amber' };
+}
+
+const SOURCES: Record<string, string> = {
+  'report-row': 'from the Trace Report', 'run-failed': 'run failed (sent automatically)', run: 'from a run',
+  feature: 'from a feature', selection: 'from a selection', layer: 'from a layer', map: 'from the map',
+};
+/** Where the request came from, when it was not typed by hand. */
+export const sourceChip = (source: string): string | undefined => SOURCES[source];
+
+/** "Waiting for you", with the reason when it says more than that. Only while the request waits on the person. */
+export function waitingChip(r: RowFacts): string | undefined {
+  if (r.archived || r.closed || r.state !== 'waiting-user') return undefined;
+  const reason = (r.waitingReason || '').trim();
+  return reason && reason.toLowerCase() !== 'waiting for you' ? `Waiting for you · ${reason}` : 'Waiting for you';
+}
+
+/** Expanded rows: opening one leaves the others as they are. */
+export const toggleExpanded = (expanded: string[], uid: string): string[] => expanded.includes(uid) ? expanded.filter((u) => u !== uid) : [...expanded, uid];
