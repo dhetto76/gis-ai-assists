@@ -3,26 +3,15 @@ import { Activity, Archive, ArchiveRestore, Bot, Check, ChevronDown, ChevronLeft
 import { api } from './api';
 import type { Action, ActionRecord, AllowedFolders, Health, Pack, Release, Reply, Request, Tool } from './types';
 import { syncProblem } from './sync-status';
+import { clock, hostBrief, hostLine } from './host-status';
 import { AttachButton, MAX_PICTURES, PictureTray, SentPictures, usePictures } from './pictures';
 import { SettingsPanel, type SectionId } from './settings';
 import { rowPill, sourceChip, toggleExpanded, waitingChip } from './request-row';
 
 /** What an action card needs to know about the machine this page runs on. */
 type Here = { machine: string; allowedFolders?: number; openFolders: () => void; host?: Health['host']; sync?: Health['sync'] };
-const clock = (iso?: string) => iso ? new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
-
-/** What a waiting request tells the person, from the AI host's relay status (or the sync problem that hides its replies). */
-function hostLine(host?: Health['host'], sync?: Health['sync']): { title: string; detail: string } {
-  const problem = syncProblem(sync);
-  if (problem) return { title: 'Replies cannot arrive: sync is failing', detail: `Since ${clock(problem.since)} this machine cannot sync the shared data: ${problem.cause}. The AI host may already have answered; the answer shows here as soon as sync works again. Close any second copy of the app; a stale Git lock is removed automatically after a couple of minutes.` };
-  switch (host?.state) {
-    case 'answering': return { title: 'AI is answering now', detail: `The AI host started a round at ${clock(host.since)}. Replies usually arrive within a minute or two.` };
-    case 'building': return { title: 'AI host is building a new version', detail: `Since ${clock(host.since)}. Building and testing takes 10–20 minutes; this message is answered right after, or sooner if it was sent before the build started.` };
-    case 'idle': return { title: 'Sent to the AI host', detail: `The AI host is online (last signal ${clock(host.since)}) and starts on this within seconds.` };
-    case 'offline': return { title: 'AI host seems to be offline', detail: `No signal from it since ${clock(host.since)}. This waits safely until it is started again (start-host.bat on the AI host PC).` };
-    default: return { title: 'Waiting for AI host', detail: 'Queued safely. The AI host picks it up on its next check (every few minutes).' };
-  }
-}
+/** Re-renders every 30 s, so "since" and "min ago" lines stay current. */
+function useNow(ms = 30_000) { const [now, setNow] = useState(Date.now()); useEffect(() => { const t = setInterval(() => setNow(Date.now()), ms); return () => clearInterval(t); }, [ms]); return now; }
 
 const stateMeta: Record<string, { label: string; tone: string }> = {
   'waiting-ai': { label: 'Waiting for AI', tone: 'violet' }, 'waiting-user': { label: 'Waiting for you', tone: 'amber' }, running: { label: 'Running', tone: 'blue' }, answered: { label: 'Answered', tone: 'green' }, closed: { label: 'Closed', tone: 'slate' },
@@ -33,7 +22,7 @@ const categoryOf = (r: Request) => r.snapshot.category === 'gis' || r.snapshot.c
 type Flash = { requestUid: string; replyUid: string; nonce: number };
 
 export function App() {
-  const [requests, setRequests] = useState<Request[]>([]); const [packs, setPacks] = useState<Pack[]>([]); const [health, setHealth] = useState<Health>({ version: '', machine: '', user: '', relay: '', autoApprove: { enabled: false, tools: [] } });
+  const now = useNow(); const [requests, setRequests] = useState<Request[]>([]); const [packs, setPacks] = useState<Pack[]>([]); const [health, setHealth] = useState<Health>({ version: '', machine: '', user: '', relay: '', autoApprove: { enabled: false, tools: [] } });
   /** Rows opened in place (by uid). Kept across refreshes; several may be open at once. */
   const [expanded, setExpanded] = useState<string[]>([]); const [creating, setCreating] = useState(false); const [query, setQuery] = useState(''); const [stateFilter, setStateFilter] = useState('all'); const [machineFilter, setMachineFilter] = useState('all');
   const [loading, setLoading] = useState(true); const [toast, setToast] = useState(''); const [flash, setFlash] = useState<Flash>(); const [settings, setSettings] = useState<SectionId>();
@@ -68,7 +57,7 @@ export function App() {
       <div className="brand"><div className="brandmark"><Map size={20}/></div><div><strong>GIS AI</strong><span>ASSIST</span></div></div>
       <button className="new-button" onClick={() => setCreating(true)}><MessageSquarePlus size={18}/> New request <kbd>N</kbd></button>
       <nav><p>Workspace</p><button className="nav-active"><Layers3 size={18}/> Requests <b>{requests.filter((r) => !r.archived).length}</b></button></nav>
-      <div className="sidebar-status"><div><span className="pulse"/><strong>AI Host</strong><small>{health.relay !== 'connected' ? 'Periodic sync fallback (relay off)' : ({ idle: 'Online, ready', answering: 'Answering now', building: 'Building a new version', offline: `Offline since ${clock(health.host?.since)}`, unknown: 'Waiting for its first signal' } as const)[health.host?.state ?? 'unknown']}</small></div><Radio size={17}/></div>
+      <div className="sidebar-status"><div><span className="pulse"/><strong>AI Host</strong><small>{hostBrief(health.host, health.relay, now)}</small></div><Radio size={17}/></div>
       <button className="identity" onClick={() => setSettings(health.release && health.allowedFolders !== 0 ? 'updates' : 'folders')} title="Settings for this machine (allowed folders, …)"><div className="avatar">{health.machine.slice(0,2)}</div><div><strong>{health.machine}</strong><small>GIS machine · v{health.version}{health.autoApprove.enabled ? ' · auto-approve on' : ''}</small></div><span className="identity-gear"><Settings size={16}/>{(health.allowedFolders === 0 || health.release) && <i className="attention" title={[health.release && `Version ${health.release.version} is available`, health.allowedFolders === 0 && 'No folders allowed yet: file actions are refused'].filter(Boolean).join(' · ')}/>}</span></button>
     </aside>
     <main>
@@ -123,7 +112,7 @@ async function copyText(text: string): Promise<boolean> {
 }
 
 function RequestDetail({ request, pack, tools, flash, onClose, notify, here }: { request: Request; pack?: Pack; tools: Tool[]; flash?: Flash; onClose: () => void; notify: (s: string) => void; here: Here }) {
-  const latest = request.replies.filter((r) => r.via !== 'person').at(-1); const [flashing, setFlashing] = useState<string>();
+  const now = useNow(); const latest = request.replies.filter((r) => r.via !== 'person').at(-1); const [flashing, setFlashing] = useState<string>();
   const awaitingAi = request.state === 'waiting-ai' && request.replies.at(-1)?.via === 'person';
   const scrollToReply = useCallback((uid: string) => { requestAnimationFrame(() => { document.getElementById(`reply-${uid}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); setFlashing(uid); setTimeout(() => setFlashing(undefined), 1800); }); }, []);
   useEffect(() => { if (flash) scrollToReply(flash.replyUid); }, [flash, scrollToReply]);
@@ -137,7 +126,7 @@ function RequestDetail({ request, pack, tools, flash, onClose, notify, here }: {
         {request.replies.map((reply) => reply.via === 'person'
           ? <div id={`reply-${reply.uid}`} className="timeline-item user" key={reply.uid}><div className="timeline-dot">{reply.by.slice(0,1)}</div><div className="message follow-up"><div className="message-meta"><b>{reply.by}</b><span>{formatDate(reply.at)} · follow-up</span></div>{(reply.message || !reply.screenshots?.length) && <p>{reply.message || reply.sections.conclusion}</p>}<SentPictures names={reply.screenshots}/></div></div>
           : <div id={`reply-${reply.uid}`} className={`timeline-item ai ${flashing === reply.uid ? 'flash' : ''}`} key={reply.uid}><div className="timeline-dot"><Bot size={17}/></div><div className="message ai-message"><div className="message-meta"><b>AI Assist</b><span>{formatDate(reply.at)} · v{reply.version}{reply.format === 'legacy' ? ' · earlier format' : ''}</span></div><ReplyView reply={reply}/>{reply.actions.map((action) => <ActionCard key={action.aid} request={request} action={action} tool={tools.find((t) => t.name === action.tool)} notify={notify} here={here}/>)}</div></div>)}
-        {open && (!latest || awaitingAi) && <div className="thinking"><span className="thinking-orb"><Bot size={17}/></span><div><b>{hostLine(here.host, here.sync).title}</b><p>{hostLine(here.host, here.sync).detail}</p></div><span className="dots"><i/><i/><i/></span></div>}</div></div>
+        {open && (!latest || awaitingAi) && <div className="thinking"><span className="thinking-orb"><Bot size={17}/></span><div><b>{hostLine(here.host, here.sync, request.id, now).title}</b><p>{hostLine(here.host, here.sync, request.id, now).detail}</p></div><span className="dots"><i/><i/><i/></span></div>}</div></div>
     {open && <FollowUp request={request} notify={notify}/>}
     <footer className="detail-footer"><span><ShieldCheck size={15}/> Append-only audit trail</span><span>Created {formatDate(request.createdAt)}</span></footer>
   </article>;
@@ -231,7 +220,6 @@ function ActionCard({ request, action, tool, notify, here }: { request: Request;
   const needsTarget = action.type === 'run' && (tool?.target ?? 'gis') === 'gis';
   // File and GIS actions use only the allowed folders. Known only for this machine, so warn only for actions that run here.
   const noFolders = action.type === 'run' && (tool?.target === 'files' || !!action.tool?.startsWith('gis.')) && action.targetMachine === here.machine && here.allowedFolders === 0;
-  const confirmWord = action.type === 'update' ? 'UPDATE' : '';
   const fileGdb = !!form && /\.gdb[\\/]?$/i.test(form.workspace.trim()); const versionMissing = needsTarget && !!form && !form.version.trim() && !fileGdb;
   // Only an edit to enterprise (.sde) data asks for more than a click: one ticked box.
   const enterpriseEdit = needsTarget && action.mode === 'write' && !!form && !!form.workspace.trim() && !fileGdb;
@@ -248,9 +236,9 @@ function ActionCard({ request, action, tool, notify, here }: { request: Request;
     {canAct && !waitingOn && form && <div className="approve-form">
       {needsTarget && <div className="form-grid"><label>Workspace<input value={form.workspace} onChange={(e) => setForm({ ...form, workspace: e.target.value })} placeholder="Connection / geodatabase" required/></label><label>Version{fileGdb && <span> not needed for a file geodatabase</span>}<input value={form.version} onChange={(e) => setForm({ ...form, version: e.target.value })} placeholder={fileGdb ? 'File geodatabase: leave empty' : 'Your editing version'} required={!fileGdb}/></label></div>}
       {needsTarget && form.version && request.snapshot.version && form.version !== request.snapshot.version && <p className="form-warn"><CircleAlert size={13}/> The requester is on {String(request.snapshot.version)}; a run on another version will not count as evidence.</p>}
-      {confirmWord && <label>{`Type UPDATE to install ${action.version} and restart the app`}<input value={form.confirmation} onChange={(e) => setForm({ ...form, confirmation: e.target.value })}/></label>}
+      {action.type === 'update' && <p>{`Approving installs ${action.version} and restarts the app.`}</p>}
       {enterpriseEdit && <label className="confirm-tick"><input type="checkbox" checked={form.confirmEnterprise} onChange={(e) => setForm({ ...form, confirmEnterprise: e.target.checked })}/><span>I have checked this edit to enterprise data on <b>{form.version || '…'}</b></span></label>}
-      <div className="action-buttons"><button className="reject" disabled={busy} onClick={() => setForm(undefined)}>Cancel</button><button className="approve" disabled={busy || (needsTarget && (!form.workspace.trim() || versionMissing)) || (!!confirmWord && form.confirmation !== confirmWord) || (enterpriseEdit && !form.confirmEnterprise)} onClick={() => void approve()}><Check size={16}/>{busy ? (action.type === 'update' ? 'Installing…' : 'Running…') : action.type === 'update' ? 'Install and restart' : !needsTarget ? `Run on ${action.targetMachine}` : `Run on ${form.version || (fileGdb ? 'file geodatabase' : '…')}`}</button></div>
+      <div className="action-buttons"><button className="reject" disabled={busy} onClick={() => setForm(undefined)}>Cancel</button><button className="approve" disabled={busy || (needsTarget && (!form.workspace.trim() || versionMissing)) || (enterpriseEdit && !form.confirmEnterprise)} onClick={() => void approve()}><Check size={16}/>{busy ? (action.type === 'update' ? 'Installing…' : 'Running…') : action.type === 'update' ? 'Install and restart' : !needsTarget ? `Run on ${action.targetMachine}` : `Run on ${form.version || (fileGdb ? 'file geodatabase' : '…')}`}</button></div>
     </div>}
     {error && <p className="form-error"><CircleAlert size={15}/>{error}</p>}
   </div>;
@@ -278,17 +266,15 @@ function ActionParameters({ action, tool }: { action: Action; tool?: Tool }) {
   </details>;
 }
 
-/** A newer release exists: install it here after typing UPDATE. The app restarts on the new version. */
+/** A newer release exists: install it here after confirming. The app restarts on the new version. */
 function UpdateBanner({ release, current, notify }: { release: Release; current: string; notify: (s: string) => void }) {
   const [busy, setBusy] = useState(false); const [error, setError] = useState('');
   const install = async () => {
-    const word = prompt(`Install version ${release.version} on this machine? The app restarts in about a minute.
+    if (!confirm(`Install version ${release.version} on this machine? The app restarts in about a minute.
 
-${release.summary}
-
-Type UPDATE to install.`); if (word === null) return;
+${release.summary}`)) return;
     setBusy(true); setError('');
-    try { await api.install(release.version, word.trim()); notify(`Installed ${release.version}. The app is restarting…`); } catch (e) { setError(e instanceof Error ? e.message : 'Could not install the update'); setBusy(false); }
+    try { await api.install(release.version); notify(`Installed ${release.version}. The app is restarting…`); } catch (e) { setError(e instanceof Error ? e.message : 'Could not install the update'); setBusy(false); }
   };
   return <div className="update-banner"><Sparkles size={16}/><div><b>Version {release.version} is available</b> <small>(this machine: {current}{release.requestId ? ` · built for ${release.requestId}` : ''})</small><p>{release.summary}</p>{error && <p className="form-error"><CircleAlert size={13}/>{error}</p>}</div><button disabled={busy} onClick={() => void install()}>{busy ? 'Installing…' : 'Install update'}</button></div>;
 }

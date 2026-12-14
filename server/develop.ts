@@ -55,6 +55,8 @@ export function protectedChange(files: string[], configBefore: string, configAft
 type Task = { to: string; task: string };
 export type DevelopOptions = {
   repo?: string; sh?: Shell; data?: FileStore; log?: (line: string) => Promise<void> | void; push?: boolean;
+  /** Called when the AI round of a build starts (the AI host tells the apps which request and version). */
+  onStart?: (info: { requestId: string; version: string }) => Promise<unknown> | unknown;
   /** Runs the AI in the worktree. Default: the host's Claude command with /gis-ai-develop and the develop allowed tools. */
   runAi?: (worktree: string, taskFile: string) => Promise<{ code: number | null; timedOut: boolean }>;
 };
@@ -100,7 +102,7 @@ export async function developTask(task: Task, opts: DevelopOptions = {}): Promis
     const taskFile = path.join(developDir, 'work', `${request.id}-task.json`);
     await writeFile(taskFile, JSON.stringify({ request: { id: request.id, machine: request.machine, pack: request.pack, question: request.question, snapshot: request.snapshot,
       thread: request.replies.map((r) => ({ via: r.via, at: r.at, text: r.via === 'person' ? r.message : r.sections.conclusion })) }, task: task.task, releaseVersion: version, worktree }, null, 2));
-    await log(`Development for ${request.id}: AI round started for release ${version}.`);
+    await log(`Development for ${request.id}: AI round started for release ${version}.`); await opts.onStart?.({ requestId: request.id, version });
     const ran = await (opts.runAi ?? defaultRunAi)(worktree, taskFile);
     if (ran.timedOut) return fail('failed', `the development round stopped at the ${Math.round(config.develop.timeout / 60000)} minute limit.`);
     if (ran.code !== 0) return fail('failed', `the development round ended with exit code ${ran.code}.`);
@@ -160,7 +162,7 @@ TO DO for a developer, add to .claude/commands/gis-ai-inbox.md: ${notes.inboxNot
         conclusion: summary,
         evidence: [{ tag: 'OK', text: `All tests and the build passed on the AI host before release.` }, { tag: 'OK', text: `Released as ${tag} (commit ${commit.slice(0, 7)}): ${files.length} file${files.length === 1 ? '' : 's'} changed.` }],
         expectedResult: notes.notes || undefined,
-        recommendation: `Approve "Update to ${version}" on ${request.machine} (type UPDATE). The app installs it and restarts by itself in about a minute; other machines show an "Update available" banner.`,
+        recommendation: `Approve "Update to ${version}" on ${request.machine} (one click). The app installs it and restarts by itself in about a minute; other machines show an "Update available" banner.`,
       },
       codeUpdated: `Release ${version} (${commit.slice(0, 7)})`, configUpdated: 'No', nextAction: `Approve the update on ${request.machine}`,
     }, [{ aid, type: 'update', version, targetMachine: request.machine, requiresVersion: SELF_UPDATE_SINCE, scope: `Install ${version}: ${summary.split('\n')[0].slice(0, 200)}\n\n${diffStat.split(/\r?\n/).slice(-15).join('\n')}`, mode: 'read' }]);

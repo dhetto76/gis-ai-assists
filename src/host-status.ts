@@ -1,0 +1,50 @@
+import type { Health } from './types.js';
+import { syncProblem } from './sync-status.js';
+
+export const clock = (iso?: string) => iso ? new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
+/** "just now", "1 min", "14 min", "1 h 5 min" since iso. */
+export function elapsed(iso: string | undefined, now: number) {
+  if (!iso) return '';
+  const min = Math.max(0, Math.floor((now - Date.parse(iso)) / 60_000));
+  return min < 1 ? 'just now' : min < 60 ? `${min} min` : `${Math.floor(min / 60)} h${min % 60 ? ` ${min % 60} min` : ''}`;
+}
+const started = (iso: string | undefined, now: number) => { const e = elapsed(iso, now); return `Started ${clock(iso)}${e && e !== 'just now' ? ` (${e} ago)` : ''}`; };
+const minutes = (iso: string | undefined, now: number) => iso ? (now - Date.parse(iso)) / 60_000 : 0;
+const list = (ids: string[]) => ids.length <= 1 ? ids.join('') : `${ids.slice(0, -1).join(', ')} and ${ids.at(-1)}`;
+
+/**
+ * What a request waiting for the AI tells the person: what the AI host is doing right now, for which request, since
+ * when, and what that means for this request (BRD FR-13). A failing sync comes first: replies cannot arrive at all.
+ */
+export function hostLine(host: Health['host'] | undefined, sync: Health['sync'] | undefined, requestId: string, now = Date.now()): { title: string; detail: string } {
+  const problem = syncProblem(sync);
+  if (problem) return { title: 'Replies cannot arrive: sync is failing', detail: `Since ${clock(problem.since)} this machine cannot sync the shared data: ${problem.cause}. The AI host may already have answered; the answer shows here as soon as sync works again. Close any second copy of the app; a stale Git lock is removed automatically after a couple of minutes.` };
+  const ids = host?.ids ?? []; const mine = ids.includes(requestId); const others = ids.filter((id) => id !== requestId);
+  switch (host?.state) {
+    case 'answering':
+      if (mine || !ids.length) return { title: 'AI is answering this now', detail: `${started(host.since, now)}. Replies usually arrive within a minute or two.` };
+      return { title: `Queued: the AI host is answering ${list(others)} first`, detail: `${started(host.since, now)}. This request is answered in the next round, right after that one (usually a few minutes).` };
+    case 'building': {
+      const what = `version ${host.version ?? 'a new version'}`.replace('version a new version', 'a new version');
+      const long = minutes(host.since, now) > 20 ? ' This build is taking longer than usual; it is stopped after 60 minutes at most.' : ' Building and testing usually takes 10–20 minutes (stopped after 60).';
+      if (mine) return { title: `Building ${what} for this request`, detail: `${started(host.since, now)}.${long} The reply here says when it is ready to install.` };
+      return { title: `Queued behind a build: the AI host is building ${what}${others.length ? ` for ${list(others)}` : ''}`, detail: `${started(host.since, now)}.${long} While it builds, the AI host answers nothing else; this request is answered right after the build.` };
+    }
+    case 'idle': return { title: 'Sent to the AI host', detail: `The AI host is online (last signal ${clock(host.since)}) and starts on this within seconds.` };
+    case 'offline': return { title: 'AI host seems to be offline', detail: `No signal from it since ${clock(host.since)}. This waits safely until it is started again (start-host.bat on the AI host PC).` };
+    default: return { title: 'Waiting for AI host', detail: 'Queued safely. The AI host picks it up on its next check (every few minutes).' };
+  }
+}
+
+/** The AI host line in the sidebar: what it is doing, for whom, and for how long. */
+export function hostBrief(host: Health['host'] | undefined, relay: string, now = Date.now()) {
+  if (relay !== 'connected') return 'Periodic sync fallback (relay off)';
+  const ids = host?.ids?.length ? ` ${list(host.ids)}` : ''; const e = elapsed(host?.since, now); const time = e && e !== 'just now' ? ` · ${e}` : '';
+  switch (host?.state ?? 'unknown') {
+    case 'answering': return `Answering${ids}${time}`;
+    case 'building': return `Building ${host?.version ?? 'a new version'}${ids ? ` for${ids}` : ''}${time}`;
+    case 'idle': return 'Online, ready';
+    case 'offline': return `Offline since ${clock(host?.since)}`;
+    default: return 'Waiting for its first signal';
+  }
+}

@@ -108,7 +108,7 @@ async function round(trigger: string) {
     }
 
     const stamp = new Date().toISOString().replace(/[:.]/g, '-'); const rawPath = path.join(rawDir, `${stamp}.jsonl`); const started = Date.now(); const start = new Date().toISOString();
-    await log(`The AI is working on it on ${config.machine} (step by step below). It may not run GIS tools or ask blocking questions.`, 1); void publish('host-answering');
+    await log(`The AI is working on it on ${config.machine} (step by step below). It may not run GIS tools or ask blocking questions.`, 1); void publish('host-answering', { ids: todo.map((r) => r.id) });
     const host = await resolveHostCommand(config.host.command, claudeArgs());
     const child = spawn(host.command, host.args, { cwd: process.cwd(), shell: host.shell, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, GIS_AI_UNATTENDED: '1' } });
     let raw = '', buffer = '', final: RoundResult | undefined, lastText = '';
@@ -157,7 +157,7 @@ async function round(trigger: string) {
     if (people.length) { await log('Waiting for a person on the GIS machines (nothing starts there until then):', 1); for (const w of people) await log(`- ${w}`, 2); }
 
     if (await developTasksWaiting()) await publish('host-building');
-    const built = await runDevelopTasks(log);
+    const built = await runDevelopTasks(log, { onStart: ({ requestId, version }) => publish('host-building', { ids: [requestId], version }) });
     if (built.length) {
       await log(`Development: ${built.map((o) => o.status === 'released' ? `released ${o.version}` : o.status).join(', ')}.`, 1);
       await sync(`AI development (${config.machine})`); await publish('ai-reply'); await log('Development reply signal sent.', 1);
