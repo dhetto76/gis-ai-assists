@@ -43,3 +43,6 @@ export function stateTabs(requests: RowFacts[]): StateTab[] {
 
 /** Expanded rows: opening one leaves the others as they are. */
 export const toggleExpanded = (expanded: string[], uid: string): string[] => expanded.includes(uid) ? expanded.filter((u) => u !== uid) : [...expanded, uid];
+
+/** "Back to top" shows once the request list has been scrolled more than one list height down. */
+export const showBackToTop = (scrollTop: number, viewHeight: number): boolean => viewHeight > 0 && scrollTop > viewHeight;

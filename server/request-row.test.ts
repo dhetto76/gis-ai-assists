@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { rowPill, sourceChip, stateTabs, toggleExpanded, waitingChip } from '../src/request-row.js';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { rowPill, showBackToTop, sourceChip, stateTabs, toggleExpanded, waitingChip } from '../src/request-row.js';
 
 describe('request list row', () => {
   it('shows Answered, Open, Closed and Archived pills', () => {
@@ -36,5 +38,36 @@ describe('request list row', () => {
     expect(two).toEqual(['a', 'b']);
     expect(toggleExpanded(two, 'a')).toEqual(['b']);
     expect(one).toEqual(['a']);
+  });
+
+  it('shows Back to top only after scrolling more than one list height', () => {
+    expect(showBackToTop(0, 800)).toBe(false);
+    expect(showBackToTop(800, 800)).toBe(false);
+    expect(showBackToTop(801, 800)).toBe(true);
+    expect(showBackToTop(500, 0)).toBe(false);
+  });
+});
+
+describe('compact Requests page top', () => {
+  const app = readFileSync(fileURLToPath(new URL('../src/App.tsx', import.meta.url)), 'utf8');
+  const css = readFileSync(fileURLToPath(new URL('../src/styles.css', import.meta.url)), 'utf8');
+
+  it('puts the status chips on the title line and drops the subtitle', () => {
+    expect(app).toMatch(/<header[^>]*><h1>Requests<\/h1>\s*<section className="stat-strip"/);
+    expect(app).not.toMatch(/<header><div><h1>Requests<\/h1><p>/);
+    for (const label of ['Waiting for AI', 'Waiting for you', 'Running now', 'Delivery active', 'Sync failing since']) expect(app).toContain(label);
+  });
+
+  it('keeps the update banner on one line with an Install update button that opens Settings › Updates', () => {
+    expect(app).toMatch(/className=\{`update-banner\$\{open \? ' open' : ''\}`\}/);
+    expect(app).toMatch(/<button onClick=\{onOpen\}[^>]*>Install update<\/button>/);
+    expect(app).toContain("onOpen={() => setSettings('updates')}");
+    expect(css).toMatch(/\.update-banner>div\{[^}]*white-space:nowrap[^}]*text-overflow:ellipsis/);
+  });
+
+  it('has a Back to top button that scrolls the request list smoothly', () => {
+    expect(app).toMatch(/className="request-list" ref=\{listRef\} onScroll=/);
+    expect(app).toMatch(/className="back-to-top" onClick=\{\(\) => listRef\.current\?\.scrollTo\(\{ top: 0, behavior: 'smooth' \}\)\}/);
+    expect(css).toMatch(/\.back-to-top\{position:absolute;right:18px;bottom:18px/);
   });
 });

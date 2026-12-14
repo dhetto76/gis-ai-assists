@@ -292,3 +292,27 @@ header p{color:var(--muted)}
 .tool-picks label code{color:var(--muted)}
 .auto-approve-section h4{color:#a8a8a8}
 .toast{background:#f5f5f5;color:#111;box-shadow:0 10px 35px #000a}
+/* Compact top of the Requests page: title and status chips on one slim line, a one-line update banner; the list gets the height. */
+main{padding-top:14px;padding-bottom:16px}
+.topbar{margin:0 0 10px}
+header{justify-content:flex-start;gap:16px;flex-wrap:wrap;margin:0 0 10px}
+header h1{font-size:22px;line-height:32px}
+.stat-strip{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0;min-width:0}
+.stat,.relay-card{display:flex;align-items:center;gap:6px;min-height:0;height:30px;padding:0 10px;border:1px solid var(--line);border-radius:999px;background:var(--panel);white-space:nowrap}
+.stat>div{display:flex;align-items:baseline;gap:5px}
+.stat-strip .stat .stat-icon{width:auto;height:auto;background:none;border-radius:0}
+.stat-icon svg{width:14px;height:14px}
+.stat b{font-size:13px;line-height:1}
+.stat span{font-size:12px}
+.relay-card b{font-size:12px}
+.relay-card small{display:inline;margin:0;font-size:12px}
+.relay-card small::before{content:"· "}
+.relay-card .pulse{margin:0 2px}
+.update-banner{align-items:center;margin:0 0 10px;padding:5px 6px 5px 12px;font-size:12.5px}
+.update-banner>div{cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.update-banner.open>div{white-space:normal}
+.update-banner .update-summary{opacity:.85}
+.update-banner button{padding:5px 12px}
+.list-panel{position:relative}
+.back-to-top{position:absolute;right:18px;bottom:18px;z-index:5;display:flex;align-items:center;gap:6px;height:34px;padding:0 14px;border:1px solid var(--line2);border-radius:999px;background:var(--btn);color:var(--btn-ink);font-weight:700;font-size:12.5px;cursor:pointer;box-shadow:var(--shadow)}
+.back-to-top:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
