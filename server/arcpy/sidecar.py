@@ -56,13 +56,24 @@ class Gis:
         self.counter = 0
 
     # ---- opening data ----------------------------------------------------------------------------
-    def layer(self, dataset, where=""):
+    def open(self, dataset):
+        """The full path and Describe of `dataset`. Returns (path, describe)."""
+        path = self.paths.get(dataset, dataset)
+        if not self.arcpy.Exists(path):
+            raise Exception(f"Dataset {dataset} was not found at {path}.")
+        return path, self.arcpy.Describe(path)
+
+    @staticmethod
+    def has_oid(desc):
+        return getattr(desc, "hasOID", True) is not False and bool(getattr(desc, "OIDFieldName", "x"))
+
+    def layer(self, dataset, where="", require_oid=False):
         """A layer/table view of `dataset` on the run's version, with `where` selected. Returns (name, describe)."""
         arcpy = self.arcpy
-        path = self.paths.get(dataset, dataset)
-        if not arcpy.Exists(path):
-            raise Exception(f"Dataset {dataset} was not found at {path}.")
-        desc = arcpy.Describe(path)
+        path, desc = self.open(dataset)
+        if (where or require_oid) and not self.has_oid(desc):
+            raise Exception(f"{dataset} has no ObjectID, so it can only be read with gis.query. Edits (gis.update, gis.calculate, gis.delete, gis.append) "
+                            f"and where-clause selections need an ObjectID. Nothing was changed.")
         self.counter += 1
         name = f"gis_ai_{self.counter}"
         if hasattr(desc, "shapeType"):
@@ -111,7 +122,7 @@ class Gis:
     # ---- safety ----------------------------------------------------------------------------------
     def in_scope(self, dataset, where, expected=None):
         """Opens `dataset`, counts rows matching `where`, and stops if 0 or not the expected count."""
-        name, desc = self.layer(dataset, where)
+        name, desc = self.layer(dataset, where, require_oid=True)
         n = self.count(name)
         counts = {dataset: n}
         if n == 0:
@@ -145,7 +156,15 @@ class Gis:
 
     # ---- tools -----------------------------------------------------------------------------------
     def query(self, p):
-        name, desc = self.layer(p["dataset"], p.get("where", ""))
+        path, desc = self.open(p["dataset"])
+        if not self.has_oid(desc):
+            return self.query_direct(p, path, desc)
+        try:
+            name, desc = self.layer(p["dataset"], p.get("where", ""))
+        except Exception as error:
+            if "000339" not in str(error):  # "does not have OIDs": the dataset says it has one, but a layer cannot select on it
+                raise
+            return self.query_direct(p, path, desc)
         n = self.count(name)
         if n == 0:
             raise Stop("empty-scope", f"Empty scope: {p['dataset']} has 0 rows matching {p.get('where') or 'all rows'}.", loadedCounts={p["dataset"]: 0})
@@ -160,6 +179,39 @@ class Gis:
             "rows": rows,
         }
         return {p["dataset"]: n}, data, f"gis.query: {n} rows in {p['dataset']}, {len(rows)} returned"
+
+    def query_direct(self, p, path, desc):
+        """gis.query on a table or view with no ObjectID (no layer can select on it): read it with a SearchCursor on its path.
+        Still only a read. Geometry, blob and raster fields are left out; dates come back as ISO strings."""
+        arcpy, where, limit = self.arcpy, p.get("where", "") or None, p.get("limit", 50)
+        all_fields = list(arcpy.ListFields(path))
+        known = {f.name.lower(): f for f in all_fields}
+        if p.get("fields"):
+            missing = [f for f in p["fields"] if f.lower() not in known]
+            if missing:
+                raise Exception(f"Field(s) {', '.join(missing)} are not in {p['dataset']}. Fields: {', '.join(f.name for f in all_fields)}.")
+            chosen = [known[f.lower()] for f in p["fields"]]
+        else:
+            chosen = all_fields
+        names = [f.name for f in chosen if f.type not in {"Geometry", "Blob", "Raster"}]
+        n, rows = 0, []
+        with arcpy.da.SearchCursor(path, names or [all_fields[0].name], where_clause=where) as cursor:
+            for row in cursor:
+                n += 1
+                if len(rows) < limit:
+                    rows.append({k: jsonable(v) for k, v in zip(names, row)})
+        if n == 0:
+            raise Stop("empty-scope", f"Empty scope: {p['dataset']} has 0 rows matching {p.get('where') or 'all rows'}.", loadedCounts={p["dataset"]: 0})
+        data = {
+            "dataset": p["dataset"], "where": p.get("where", ""), "count": n, "returned": len(rows), "truncated": n > len(rows),
+            "oidField": None, "shapeType": getattr(desc, "shapeType", None),
+            "spatialReference": getattr(getattr(desc, "spatialReference", None), "name", None),
+            "isVersioned": getattr(desc, "isVersioned", False),
+            "fields": [{"name": f.name, "type": f.type, "alias": f.aliasName, "length": f.length, "nullable": f.isNullable, "editable": f.editable} for f in all_fields],
+            "rows": rows,
+            "note": "no ObjectID: read directly",
+        }
+        return {p["dataset"]: n}, data, f"gis.query: {n} rows in {p['dataset']} (no ObjectID: read directly), {len(rows)} returned"
 
     def _literal(self, field, value):
         if value is None:
@@ -211,7 +263,7 @@ class Gis:
 
     def append(self, p):
         source, sdesc, counts = self.in_scope(p["source"], p.get("where", ""), p["expectedCount"])
-        target, tdesc = self.layer(p["target"])
+        target, tdesc = self.layer(p["target"], require_oid=True)
         before = self.count(target)
         saved = {}
         if not self.enterprise and self.workspace.lower().rstrip("\\/").endswith(".gdb"):

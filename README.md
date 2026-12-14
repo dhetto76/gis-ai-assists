@@ -100,7 +100,7 @@ Auto-approve can also be turned on or off in the app: **Settings › Auto-approv
 |---|---|---|
 | `fs.list`, `fs.read` | List folders, read text files | Allowed folders only; `.env`, `.sde`, key files never read; secrets redacted |
 | `fs.write` | Create, overwrite or append a text file | Person approves (or auto-approve if ticked); original copied to the run folder first |
-| `gis.query` | Count, schema and rows of a feature class/table | Explicit workspace/version; empty scope stops |
+| `gis.query` | Count, schema and rows of a feature class/table. A table or view with no ObjectID is read directly (still a read; edit tools refuse it) | Explicit workspace/version; empty scope stops |
 | `gis.update`, `gis.calculate`, `gis.delete`, `gis.append` | Edit with ArcGIS Pro (arcpy) | Person approves, ticking a box for enterprise (.sde) data, or auto-approve if ticked (enterprise data only with enterprise edits on); DEFAULT/production blocked; stops unchanged unless the `where` matches `expectedCount` rows; matched rows saved to `before.json` and a file geodatabase copied before the edit |
 | `py.run` | Runs an AI-written plain Python script (no GIS data) | No workspace or version asked for. Person approves after reading the script, or auto-approve if ticked; runs in its own run folder with `GIS_AI_PYTHON` (default: ArcGIS Pro's Python). **Not confined to the allowed folders: the review is the safeguard.** |
 | `gis.script` | Runs an AI-written arcpy script | Person approves after reading the full script in the app (ticking a box for enterprise data), or auto-approve if ticked; file geodatabase copied first. **This is code execution on the GIS machine: the review is the safeguard, so auto-approving it means trusting the AI unread.** |
