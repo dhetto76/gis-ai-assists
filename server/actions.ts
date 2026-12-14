@@ -125,7 +125,9 @@ export type ResolvedTarget = { target: ExecTarget; source: 'request-history' | '
  * the request itself, else none (wait for a person).
  */
 export function resolveAutoTarget(records: ActionRecord[], requestUid: string, machine = config.machine, user = config.user, snapshot?: { workspace?: string; version?: string }): ResolvedTarget {
-  const manual = records.filter((r) => r.state === 'approved' && r.approval === 'manual' && r.workspace && r.version).sort((a, b) => a.at.localeCompare(b.at));
+  // File, Python and install approvals record FILES_TARGET ('-'): they chose no workspace, so they are skipped.
+  const realTarget = (r: ActionRecord) => !!r.workspace && !!r.version && r.workspace !== FILES_TARGET.workspace && r.version !== FILES_TARGET.version && (!r.tool || toolNeedsWorkspace(r.tool));
+  const manual = records.filter((r) => r.state === 'approved' && r.approval === 'manual' && realTarget(r)).sort((a, b) => a.at.localeCompare(b.at));
   const sameRequest = manual.filter((r) => r.requestUid === requestUid && r.machine === machine).at(-1);
   if (sameRequest) return { target: { workspace: sameRequest.workspace!, version: sameRequest.version! }, source: 'request-history' };
   const byUser = manual.filter((r) => r.by === user).at(-1);

@@ -40,6 +40,18 @@ describe('explicit workspace', () => {
     const records = [rec('X', 'approved', { approval: 'manual', workspace: 'W', version: 'USER.V', requestUid: randomUUID() }), rec('Y', 'approved', { approval: 'auto', workspace: 'W', version: 'AUTO.V', requestUid: randomUUID() })];
     expect(resolveAutoTarget(records, req, 'GIS-01', 'Analyst')).toMatchObject({ target: { version: 'USER.V' }, source: 'user-history' });
   });
+  it('skips file and Python approvals, which record no workspace', () => {
+    const records = [
+      rec('A1', 'approved', { approval: 'manual', workspace: 'C:/conn/gis.sde', version: 'REQ.V', tool: 'gis.query', at: '2030-01-01T00:00:00.000Z' }),
+      rec('A2', 'approved', { approval: 'manual', workspace: '-', version: '-', tool: 'fs.write', at: '2030-01-02T00:00:00.000Z' }),
+    ];
+    expect(resolveAutoTarget(records, req, 'GIS-01', 'Analyst')).toMatchObject({ target: { workspace: 'C:/conn/gis.sde', version: 'REQ.V' }, source: 'request-history' });
+    const onlyFiles = [records[1], rec('A3', 'approved', { approval: 'manual', workspace: '-', version: '-', tool: 'py.run' }), rec('A4', 'approved', { approval: 'manual', workspace: '-', version: '-' })];
+    expect(resolveAutoTarget(onlyFiles, req, 'GIS-01', 'Analyst', { workspace: 'D:/GIS/Water.gdb' })).toMatchObject({ target: { workspace: 'D:/GIS/Water.gdb' }, source: 'request-snapshot' });
+    const waiting = resolveAutoTarget(onlyFiles, req, 'GIS-01', 'Analyst');
+    expect(waiting.target).toBeUndefined();
+    expect(waiting).toMatchObject({ reason: expect.stringMatching(/waiting for a person/) });
+  });
   it('waits for a person when nothing was approved by hand', () => { expect(resolveAutoTarget([], req).target).toBeUndefined(); });
   it('does not reuse another machine\'s approval of this request as request history', () => {
     const records = [rec('A1', 'approved', { approval: 'manual', workspace: 'W', version: 'OTHER.V', machine: 'GIS-02', by: 'Someone' })];
