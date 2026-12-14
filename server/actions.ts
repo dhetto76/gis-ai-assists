@@ -21,7 +21,7 @@ export function validateAction(input: unknown, machine = config.machine): Action
     const tool = findTool(action.tool); if (!tool) throw new Error(`Tool ${action.tool} is not in the catalogue.`);
     if (tool.mode !== action.mode) throw new Error('Action mode does not match the catalogue.');
     action.parameters = tool.parameters.parse(action.parameters) as Record<string, unknown>; // with defaults filled in
-    if (action.mode === 'write' && isProduction(action.scope)) throw new Error('Writes to default/production are blocked.');
+    if (action.mode === 'write' && [action.scope, action.workspace, action.version].some((v) => v && isProduction(v))) throw new Error('Writes to default/production are blocked.');
   }
   return action;
 }
@@ -29,6 +29,11 @@ export function validateAction(input: unknown, machine = config.machine): Action
 /** Version recorded for a file geodatabase, which has no versions. */
 export const FILE_GDB_VERSION = 'file-gdb';
 export const isFileGdb = (workspace: string) => /\.gdb[\\/]?$/i.test(workspace.trim());
+/** Same workspace path, ignoring case, slash direction and a trailing slash (Windows paths). */
+export const sameWorkspace = (a: string, b: string) => {
+  const norm = (p: string) => p.trim().replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+  return norm(a) === norm(b);
+};
 /** Target recorded for file tools, which work on this machine's allowed folders, not a workspace. */
 export const FILES_TARGET: ExecTarget = { workspace: '-', version: '-' };
 /** Only GIS tools open a workspace; file tools and py.run need none. */
@@ -123,11 +128,23 @@ export type ResolvedTarget = { target: ExecTarget; source: 'request-history' | '
  * Workspace for an auto-approved action: the version this request was last approved on by hand on this
  * machine, else the last version this user approved any AI action on, else the workspace/version written on
  * the request itself, else none (wait for a person).
+ *
+ * An action that names its workspace (`named`) is only ever auto-run on that workspace, and only if this user already
+ * approved it by hand on this machine: on the named version if that was approved there before, else on the version
+ * last approved by hand there. Otherwise it waits for a person; it never falls back to another workspace.
  */
-export function resolveAutoTarget(records: ActionRecord[], requestUid: string, machine = config.machine, user = config.user, snapshot?: { workspace?: string; version?: string }): ResolvedTarget {
+export function resolveAutoTarget(records: ActionRecord[], requestUid: string, machine = config.machine, user = config.user, snapshot?: { workspace?: string; version?: string }, named?: { workspace?: string; version?: string }): ResolvedTarget {
   // File, Python and install approvals record FILES_TARGET ('-'): they chose no workspace, so they are skipped.
   const realTarget = (r: ActionRecord) => !!r.workspace && !!r.version && r.workspace !== FILES_TARGET.workspace && r.version !== FILES_TARGET.version && (!r.tool || toolNeedsWorkspace(r.tool));
   const manual = records.filter((r) => r.state === 'approved' && r.approval === 'manual' && realTarget(r)).sort((a, b) => a.at.localeCompare(b.at));
+  const namedWorkspace = named?.workspace?.trim();
+  if (namedWorkspace) {
+    const onIt = manual.filter((r) => r.by === user && r.machine === machine && sameWorkspace(r.workspace!, namedWorkspace));
+    if (!onIt.length) return { target: undefined, reason: `This action is for ${namedWorkspace}, which you have not approved by hand on ${machine} yet; waiting for a person to confirm it.` };
+    const wanted = named?.version?.trim();
+    const pick = (wanted && onIt.filter((r) => r.version!.toLowerCase() === wanted.toLowerCase()).at(-1)) || onIt.at(-1)!;
+    return { target: { workspace: pick.workspace!, version: pick.version! }, source: pick.requestUid === requestUid ? 'request-history' : 'user-history' };
+  }
   const sameRequest = manual.filter((r) => r.requestUid === requestUid && r.machine === machine).at(-1);
   if (sameRequest) return { target: { workspace: sameRequest.workspace!, version: sameRequest.version! }, source: 'request-history' };
   const byUser = manual.filter((r) => r.by === user).at(-1);

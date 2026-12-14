@@ -1,4 +1,4 @@
-export type Action = { aid: string; type: 'run' | 'update'; tool?: string; version?: string; parameters?: Record<string, unknown>; scope: string; targetMachine: string; requiresVersion: string; mode: 'read' | 'write'; dependsOn?: string };
+export type Action = { aid: string; type: 'run' | 'update'; tool?: string; version?: string; parameters?: Record<string, unknown>; scope: string; targetMachine: string; requiresVersion: string; mode: 'read' | 'write'; dependsOn?: string; workspace?: string };
 export type EvidenceLine = { tag: 'OK' | 'ISSUE' | 'VERIFY'; text: string };
 export type ReplySections = { conclusion: string; failedConnection?: string; rootCause?: { classification: string; confidence: 'high' | 'medium' | 'low' }; evidence: EvidenceLine[]; expectedResult?: string; recommendation?: string; alternative?: string; decisionRequired?: string };
 export type Reply = { uid: string; format: 'sections' | 'legacy'; sections: ReplySections; codeUpdated: string; configUpdated: string; nextAction: string; version: string; actions: Action[]; at: string; by: string; machine: string; via: 'ai' | 'person'; message?: string; screenshots?: string[] };

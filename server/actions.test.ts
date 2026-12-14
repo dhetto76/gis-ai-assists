@@ -53,6 +53,40 @@ describe('explicit workspace', () => {
     expect(waiting).toMatchObject({ reason: expect.stringMatching(/waiting for a person/) });
   });
   it('waits for a person when nothing was approved by hand', () => { expect(resolveAutoTarget([], req).target).toBeUndefined(); });
+  describe('an action that names its workspace', () => {
+    const userHistory = rec('X', 'approved', { approval: 'manual', workspace: 'C:\\Work\\y.gdb', version: 'file-gdb', tool: 'gis.query', requestUid: randomUUID() });
+    it('waits instead of using user history on another workspace', () => {
+      const resolved = resolveAutoTarget([userHistory], req, 'GIS-01', 'Analyst', { workspace: 'C:\\Work\\y.gdb' }, { workspace: 'S:\\GIS\\Data\\x.sde' });
+      expect(resolved.target).toBeUndefined();
+      expect(resolved).toMatchObject({ reason: expect.stringMatching(/x\.sde.*waiting for a person/) });
+    });
+    it('auto-targets it once this user approved it by hand on this machine', () => {
+      const onX = rec('Z', 'approved', { approval: 'manual', workspace: 'S:/GIS/Data/x.sde', version: 'DIDIT.QC', tool: 'gis.query', requestUid: randomUUID(), at: '2020-01-01T00:00:00.000Z' });
+      expect(resolveAutoTarget([onX, userHistory], req, 'GIS-01', 'Analyst', undefined, { workspace: 'S:\\GIS\\Data\\x.sde' })).toMatchObject({ target: { workspace: 'S:/GIS/Data/x.sde', version: 'DIDIT.QC' }, source: 'user-history' });
+    });
+    it('uses the named version if it was approved there before, else the last one approved there', () => {
+      const a = rec('A', 'approved', { approval: 'manual', workspace: 'S:\\x.sde', version: 'OLD.V', tool: 'gis.query', at: '2020-01-01T00:00:00.000Z' });
+      const b = rec('B', 'approved', { approval: 'manual', workspace: 'S:\\x.sde', version: 'NEW.V', tool: 'gis.query', at: '2021-01-01T00:00:00.000Z' });
+      expect(resolveAutoTarget([a, b], req, 'GIS-01', 'Analyst', undefined, { workspace: 'S:\\x.sde', version: 'OLD.V' })).toMatchObject({ target: { version: 'OLD.V' }, source: 'request-history' });
+      expect(resolveAutoTarget([a, b], req, 'GIS-01', 'Analyst', undefined, { workspace: 'S:\\x.sde', version: 'NEVER.V' })).toMatchObject({ target: { version: 'NEW.V' } });
+    });
+    it('ignores approvals of it by another user, on another machine, or by auto-approval', () => {
+      const others = [
+        rec('A', 'approved', { approval: 'manual', workspace: 'S:\\x.sde', version: 'V', by: 'Someone' }),
+        rec('B', 'approved', { approval: 'manual', workspace: 'S:\\x.sde', version: 'V', machine: 'GIS-02' }),
+        rec('C', 'approved', { approval: 'auto', workspace: 'S:\\x.sde', version: 'V' }),
+      ];
+      expect(resolveAutoTarget(others, req, 'GIS-01', 'Analyst', undefined, { workspace: 'S:\\x.sde' }).target).toBeUndefined();
+    });
+    it('leaves actions without the field as before', () => {
+      expect(resolveAutoTarget([userHistory], req, 'GIS-01', 'Analyst', undefined, {})).toMatchObject({ target: { workspace: 'C:\\Work\\y.gdb' }, source: 'user-history' });
+    });
+    it('blocks a write that names a default/production workspace or version', () => {
+      const base = { aid: 'A9', type: 'run', tool: 'qc.repair', parameters: { dataset: 'mains', repairId: 'R1' }, scope: 'mains', targetMachine: 'GIS-01', requiresVersion: '0.1.0', mode: 'write' };
+      expect(() => validateAction({ ...base, workspace: 'S:/x.sde', version: 'sde.DEFAULT' }, 'GIS-01')).toThrow(/blocked/);
+      expect(validateAction({ ...base, workspace: 'S:/x.sde', version: 'DIDIT.QC' }, 'GIS-01')).toMatchObject({ workspace: 'S:/x.sde', version: 'DIDIT.QC' });
+    });
+  });
   it('does not reuse another machine\'s approval of this request as request history', () => {
     const records = [rec('A1', 'approved', { approval: 'manual', workspace: 'W', version: 'OTHER.V', machine: 'GIS-02', by: 'Someone' })];
     expect(resolveAutoTarget(records, req, 'GIS-01', 'Analyst').target).toBeUndefined();

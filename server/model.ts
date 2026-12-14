@@ -72,6 +72,11 @@ const actionBase = {
 export const RunActionSchema = z.object({
   ...actionBase, type: z.literal('run'), tool: z.string(), parameters: z.record(z.string(), z.unknown()).default({}),
   scope: z.string().min(1), mode: z.enum(['read', 'write']),
+  /**
+   * Optional, GIS tools only: the workspace (full path to a .sde or .gdb) and version this action is meant for.
+   * Auto-approval uses it only if this user already approved it by hand on this machine; the approval card pre-fills it.
+   */
+  workspace: z.string().trim().min(1).max(500).optional(), version: z.string().trim().min(1).max(200).optional(),
 });
 export const UpdateActionSchema = z.object({ ...actionBase, type: z.literal('update'), version: z.string(), mode: z.literal('read') });
 export const ActionSchema = z.discriminatedUnion('type', [RunActionSchema, UpdateActionSchema]);

@@ -123,7 +123,7 @@ Requirements: each machine's app folder is a Git clone of the app repository tha
 
 | Rule | Where |
 |---|---|
-| Every query/run/fix carries an explicit workspace/version, stored in the action record. Manual approval uses the version chosen in the app. Auto approval uses this request's last manual version on this machine, else the user's last manual version, else it waits for a person. | `actions.ts` (`validateTarget`, `resolveAutoTarget`), `runner.ts` |
+| Every query/run/fix carries an explicit workspace/version, stored in the action record. Manual approval uses the version chosen in the app. Auto approval uses this request's last manual version on this machine, else the user's last manual version, else it waits for a person. A GIS action may name its `workspace` (and `version`): auto approval then runs only on that workspace, and only if this user approved it by hand on this machine before; otherwise it waits. The approval card pre-fills it. | `actions.ts` (`validateTarget`, `resolveAutoTarget`), `runner.ts` |
 | A run that loads 0 features of a required entity stops and writes no report. Result records include loaded counts per entity. | `actions.ts` (`assertScopeLoaded`), `adapter.ts` |
 | A run's result is evidence only if its workspace is the requester's, its counts are not 0, and it was published by the machine that produced it. | `evidence.ts` |
 | Only the machine that produced a run publishes it. Runs already published by another machine are skipped. | `runs.ts` |

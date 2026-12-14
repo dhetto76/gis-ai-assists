@@ -73,7 +73,7 @@ export async function autoApproveSweep(notify: () => void, log: (line: string) =
       if (startBlocker(action, request.actionRecords)) continue;
       const cap = autoApprovedCount(request.actionRecords) >= config.autoApprove.maxPerRequest;
       if (cap) { tried.add(key); log(`Auto-approve ${request.id}/${action.aid}: ${config.autoApprove.maxPerRequest} actions were already auto-approved on this request; waiting for a person.`); continue; }
-      const resolved = needsWorkspace(action) ? resolveAutoTarget(allRecords, request.uid, config.machine, config.user, request.snapshot) : { target: FILES_TARGET, source: 'chosen' as const };
+      const resolved = needsWorkspace(action) ? resolveAutoTarget(allRecords, request.uid, config.machine, config.user, request.snapshot, { workspace: action.workspace, version: action.version }) : { target: FILES_TARGET, source: 'chosen' as const };
       tried.add(key);
       if (!resolved.target) { log(`Auto-approve ${request.id}/${action.aid}: ${resolved.reason}`); continue; }
       if (!settings.enterpriseWrites && isEnterpriseWrite(action, resolved.target.workspace)) { log(`Auto-approve ${request.id}/${action.aid}: enterprise (.sde) edits are not auto-approved on this machine; waiting for a person.`); continue; }

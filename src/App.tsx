@@ -191,7 +191,13 @@ function ActionCard({ request, action, tool, notify, here }: { request: Request;
   const lastTarget = [...records].reverse().find((r) => r.workspace && r.version && r.workspace !== '-');
   const [form, setForm] = useState<{ workspace: string; version: string; confirmation: string; confirmEnterprise: boolean }>();
   const [busy, setBusy] = useState(false); const [error, setError] = useState('');
-  const startApprove = () => setForm({ workspace: record?.workspace || String(request.snapshot.workspace || lastTarget?.workspace || ''), version: record?.version || String(request.snapshot.version || lastTarget?.version || ''), confirmation: '', confirmEnterprise: false });
+  // A GIS action may name the workspace (and version) it is meant for: pre-fill it so the person confirms or changes it.
+  const named = action.type === 'run' && action.workspace ? action.workspace : '';
+  const sameWs = (a?: string) => !!a && a.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase() === named.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+  const namedVersion = named ? (action.version || [...records].reverse().find((r) => sameWs(r.workspace) && r.version)?.version || (sameWs(String(request.snapshot.workspace || '')) ? String(request.snapshot.version || '') : '')) : '';
+  const startApprove = () => setForm(named && !record?.workspace
+    ? { workspace: named, version: namedVersion, confirmation: '', confirmEnterprise: false }
+    : { workspace: record?.workspace || String(request.snapshot.workspace || lastTarget?.workspace || ''), version: record?.version || String(request.snapshot.version || lastTarget?.version || ''), confirmation: '', confirmEnterprise: false });
   const approve = async () => { if (!form) return; setBusy(true); setError(''); try { await api.approve(request.uid, action.aid, { workspace: form.workspace, version: form.version }, form.confirmation, enterpriseEdit && form.confirmEnterprise); setForm(undefined); notify(action.type === 'update' ? `Installed ${action.version}. The app is restarting…` : 'Action completed and result sent to AI'); } catch (e) { setError(e instanceof Error ? e.message : 'Could not run action'); } finally { setBusy(false); } };
   const reject = async () => { const reason = prompt('Why are you rejecting this action?') || ''; if (!reason) return; setBusy(true); try { await api.reject(request.uid, action.aid, reason); notify('Action rejected'); } catch (e) { setError(e instanceof Error ? e.message : 'Could not reject action'); } finally { setBusy(false); } };
   const verdict = request.evidence.filter((v) => v.actionAid === action.aid).at(-1);
@@ -206,7 +212,7 @@ function ActionCard({ request, action, tool, notify, here }: { request: Request;
     <div className="action-head"><div className="action-icon"><Activity size={18}/></div><div><small>{action.aid} · PROPOSED {action.mode.toUpperCase()} ACTION</small><b>{action.type === 'run' ? action.tool : `Update to ${action.version}`}</b></div>{record && <span className={`record-state ${record.state}`}>{retry ? 'transient error' : record.state}</span>}</div>
     <p>{action.scope}</p>
     {action.type === 'run' && <ActionParameters action={action} tool={tool}/>}
-    <div className="action-meta"><span>Target <b>{action.targetMachine}</b></span><span>Requires <b>v{action.requiresVersion}</b></span>{action.dependsOn && <span>Depends on <b>{action.dependsOn}</b></span>}</div>
+    <div className="action-meta"><span>Target <b>{action.targetMachine}</b></span><span>Requires <b>v{action.requiresVersion}</b></span>{action.dependsOn && <span>Depends on <b>{action.dependsOn}</b></span>}{named && <span>For <b>{named}{action.version ? ` @ ${action.version}` : ''}</b></span>}</div>
     {record && <RecordDetail record={record} scopeTag={scopeOf(request)}/>}
     {verdict && <div className={`verdict ${verdict.isEvidence ? 'ok' : 'bad'}`}><b>{verdict.isEvidence ? 'Usable as evidence' : 'Not evidence'}</b>{verdict.checks.map((c) => <span key={c.name} className={c.ok ? 'ok' : 'bad'} title={c.detail}>{c.ok ? '✓' : '✗'} {c.name}{c.ok ? '' : `: ${c.detail}`}</span>)}</div>}
     {canAct && noFolders && <div className="folder-warning"><CircleAlert size={15}/><p><b>No folders are allowed on {here.machine} yet,</b> so this action will be refused. Approving does not allow a folder. Add the drive or folder it needs first.</p><button type="button" onClick={here.openFolders}><FolderOpen size={14}/> Settings › Allowed folders</button></div>}
