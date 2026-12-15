@@ -131,8 +131,10 @@ export type ResolvedTarget = { target: ExecTarget; source: 'request-history' | '
  * the request, else none (wait for a person).
  *
  * An action that names its workspace (`named`) is only ever auto-run on that workspace, and only if this user already
- * approved it by hand on this machine or it is the default connection: on the named version if that was approved there
- * before, else on the default connection's version, else on the version last approved by hand there. Otherwise it waits for a person; it never falls back to another workspace.
+ * approved it by hand on this machine or it is the default connection. An action that also names its version runs only on
+ * that version (approved there by hand before, or the default connection's version); it never runs on another version.
+ * Without a named version: the default connection's version, else the version last approved by hand there. Otherwise it
+ * waits for a person; it never falls back to another workspace.
  */
 export function resolveAutoTarget(records: ActionRecord[], requestUid: string, machine = config.machine, user = config.user, snapshot?: { workspace?: string; version?: string }, named?: { workspace?: string; version?: string }, fallback?: ExecTarget): ResolvedTarget {
   // File, Python and install approvals record FILES_TARGET ('-'): they chose no workspace, so they are skipped.
@@ -144,7 +146,13 @@ export function resolveAutoTarget(records: ActionRecord[], requestUid: string, m
     const onDefault = fallback && sameWorkspace(fallback.workspace, namedWorkspace) ? fallback : undefined;
     if (!onIt.length && !onDefault) return { target: undefined, reason: `This action is for ${namedWorkspace}, which you have not approved by hand on ${machine} yet; waiting for a person to confirm it.` };
     const wanted = named?.version?.trim();
-    const asked = wanted ? onIt.filter((r) => r.version!.toLowerCase() === wanted.toLowerCase()).at(-1) : undefined;
+    const sameVersion = (v: string) => !!wanted && v.toLowerCase() === wanted.toLowerCase();
+    const asked = wanted ? onIt.filter((r) => sameVersion(r.version!)).at(-1) : undefined;
+    if (wanted && !asked) {
+      // Never swap the version an action asks for: only the default connection on that very version may stand in.
+      if (onDefault && sameVersion(onDefault.version)) return { target: { ...onDefault }, source: 'default-connection' };
+      return { target: undefined, reason: `This action asks for version ${wanted} on ${namedWorkspace}, which you have not approved by hand yet; waiting for a person to confirm it.` };
+    }
     if (!asked && onDefault) return { target: { ...onDefault }, source: 'default-connection' };
     const pick = asked || onIt.at(-1)!;
     return { target: { workspace: pick.workspace!, version: pick.version! }, source: pick.requestUid === requestUid ? 'request-history' : 'user-history' };

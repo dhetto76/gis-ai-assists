@@ -47,6 +47,8 @@ describe('default connection', () => {
   it('counts as approved for an action that names it, but not for another workspace', () => {
     expect(resolve([], undefined, { workspace: 's:/c/water.sde' })).toMatchObject({ target: fallback });
     expect(resolve([], undefined, { workspace: 'S:\\c\\other.sde' }).target).toBeUndefined();
+    expect(resolve([], undefined, { workspace: 's:/c/water.sde', version: 'default' })).toMatchObject({ target: fallback });
+    expect(resolve([], undefined, { workspace: 's:/c/water.sde', version: 'dbo.DEFAULT' }).target).toBeUndefined();
   });
   it('fills in GIS requests sent without a workspace only', () => {
     expect(withDefaultConnection({ category: 'gis' }, fallback)).toMatchObject(fallback);

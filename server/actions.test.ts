@@ -64,11 +64,26 @@ describe('explicit workspace', () => {
       const onX = rec('Z', 'approved', { approval: 'manual', workspace: 'S:/GIS/Data/x.sde', version: 'DIDIT.QC', tool: 'gis.query', requestUid: randomUUID(), at: '2020-01-01T00:00:00.000Z' });
       expect(resolveAutoTarget([onX, userHistory], req, 'GIS-01', 'Analyst', undefined, { workspace: 'S:\\GIS\\Data\\x.sde' })).toMatchObject({ target: { workspace: 'S:/GIS/Data/x.sde', version: 'DIDIT.QC' }, source: 'user-history' });
     });
-    it('uses the named version if it was approved there before, else the last one approved there', () => {
+    describe('and its version', () => {
       const a = rec('A', 'approved', { approval: 'manual', workspace: 'S:\\x.sde', version: 'OLD.V', tool: 'gis.query', at: '2020-01-01T00:00:00.000Z' });
-      const b = rec('B', 'approved', { approval: 'manual', workspace: 'S:\\x.sde', version: 'NEW.V', tool: 'gis.query', at: '2021-01-01T00:00:00.000Z' });
-      expect(resolveAutoTarget([a, b], req, 'GIS-01', 'Analyst', undefined, { workspace: 'S:\\x.sde', version: 'OLD.V' })).toMatchObject({ target: { version: 'OLD.V' }, source: 'request-history' });
-      expect(resolveAutoTarget([a, b], req, 'GIS-01', 'Analyst', undefined, { workspace: 'S:\\x.sde', version: 'NEVER.V' })).toMatchObject({ target: { version: 'NEW.V' } });
+      const b = rec('B', 'approved', { approval: 'manual', workspace: 'S:\\x.sde', version: 'Default', tool: 'gis.query', at: '2021-01-01T00:00:00.000Z' });
+      it('uses the named version if it was approved there by hand before (any case)', () => {
+        expect(resolveAutoTarget([a, b], req, 'GIS-01', 'Analyst', undefined, { workspace: 'S:\\x.sde', version: 'old.v' })).toMatchObject({ target: { workspace: 'S:\\x.sde', version: 'OLD.V' }, source: 'request-history' });
+      });
+      it('waits instead of swapping in the last version approved there', () => {
+        const resolved = resolveAutoTarget([a, b], req, 'GIS-01', 'Analyst', undefined, { workspace: 'S:\\x.sde', version: 'dbo.DEFAULT' });
+        expect(resolved.target).toBeUndefined();
+        expect(resolved).toMatchObject({ reason: expect.stringMatching(/version dbo\.DEFAULT on S:\\x\.sde.*waiting for a person/) });
+      });
+      it('uses the default connection only when its version is the one named', () => {
+        const fallback = { workspace: 'S:/x.sde', version: 'dbo.DEFAULT' };
+        expect(resolveAutoTarget([a, b], req, 'GIS-01', 'Analyst', undefined, { workspace: 'S:\\x.sde', version: 'DBO.default' }, fallback)).toMatchObject({ target: fallback, source: 'default-connection' });
+        expect(resolveAutoTarget([a, b], req, 'GIS-01', 'Analyst', undefined, { workspace: 'S:\\x.sde', version: 'NEVER.V' }, fallback).target).toBeUndefined();
+      });
+      it('without a named version, uses the last version approved there, as before', () => {
+        expect(resolveAutoTarget([a, b], req, 'GIS-01', 'Analyst', undefined, { workspace: 'S:\\x.sde' })).toMatchObject({ target: { version: 'Default' }, source: 'request-history' });
+        expect(resolveAutoTarget([a, b], req, 'GIS-01', 'Analyst', undefined, { workspace: 'S:\\x.sde', version: '  ' })).toMatchObject({ target: { version: 'Default' } });
+      });
     });
     it('ignores approvals of it by another user, on another machine, or by auto-approval', () => {
       const others = [
