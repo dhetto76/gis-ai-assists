@@ -10,7 +10,8 @@ import { config } from './config.js';
  */
 const key = (p: string) => process.platform === 'win32' ? p.toLowerCase() : p;
 const unique = (list: string[]) => list.filter((p, i) => list.findIndex((q) => key(q) === key(p)) === i);
-const inside = (child: string, parent: string) => { const c = key(child), p = key(parent).replace(/[\\/]+$/, ''); return c === p || c.startsWith(p + path.sep); };
+/** True when a full path is a folder or is inside it. */
+export const isInside = (child: string, parent: string) => { const c = key(child), p = key(parent).replace(/[\\/]+$/, ''); return c === p || c.startsWith(p + path.sep); };
 
 /** A full path in one form: `c:` and `C:\` become `C:\`, trailing separators go, `..` is resolved. Empty if not a full path. */
 export function normaliseFolder(input: string) {
@@ -31,7 +32,7 @@ export class AllowedFolders {
     this.local = this.load();
   }
   /** A settings file inside the Git-synced data folder could be changed from another machine, so it is not used. */
-  private get synced() { return inside(path.resolve(this.file), this.syncedDir); }
+  private get synced() { return isInside(path.resolve(this.file), this.syncedDir); }
   private load() {
     if (this.synced) { console.warn(`GIS_AI_ALLOWED_FOLDERS_FILE (${this.file}) is inside the synced data folder; it is ignored.`); return []; }
     try {

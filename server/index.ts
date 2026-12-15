@@ -17,7 +17,8 @@ import { readFileSync, unlinkSync } from 'node:fs';
 import { categorize, ReplySchema, RequestSchema, RequestStatusSchema, type Action, type Release } from './model.js';
 import { installRelease, latestTagRelease, restartApp } from './self-update.js';
 import { isEnterpriseWrite, versionAtLeast } from './actions.js';
-import { allowedFolders, isLocalUi, localDrives } from './allowed-folders.js';
+import { defaultConnection, withDefaultConnection } from './default-connection.js';
+import { allowedFolders, isInside, isLocalUi, localDrives } from './allowed-folders.js';
 import { autoApprove } from './auto-approve.js';
 import { checkScreenshots, saveScreenshot, screenshotPath, SCREENSHOT_NAME } from './screenshots.js';
 
@@ -99,7 +100,7 @@ function hostStatus() {
 
 /** After an update is installed: push the records first, so every machine sees it, then restart on the new code. */
 const restartAfterUpdate = (version: string) => setTimeout(() => void (async () => { if (config.gitSync.enabled) { clearTimeout(syncTimer); await runSync().catch(() => undefined); } await restartApp(`Updated to ${version}.`); })(), 500);
-app.get('/api/health', asyncRoute(async (_req, res) => res.json({ ok: true, release: await availableRelease(), version: config.version, machine: config.machine, user: config.user, relay: config.relay.enabled ? 'connected' : 'fallback', host: hostStatus(), updateCheck: lastCheck, autoApprove: autoApprove.current(),allowedFolders: allowedFolders.effective().length, sync: { enabled: config.gitSync.enabled, ...lastSync } })));
+app.get('/api/health', asyncRoute(async (_req, res) => res.json({ ok: true, release: await availableRelease(), version: config.version, machine: config.machine, user: config.user, relay: config.relay.enabled ? 'connected' : 'fallback', host: hostStatus(), updateCheck: lastCheck, autoApprove: autoApprove.current(),allowedFolders: allowedFolders.effective().length, defaultConnection: defaultConnection.current(), sync: { enabled: config.gitSync.enabled, ...lastSync } })));
 
 /** Installs a release from the 'Update available' banner or Settings › Updates, after a person confirms it. */
 app.post('/api/update', asyncRoute(async (req, res) => {
@@ -138,6 +139,24 @@ app.post('/api/auto-approve', asyncRoute(async (req, res) => {
   if (state.enabled) void autoApproveSweep(emit).catch((e) => console.error('Auto-approve sweep failed', e));
 }));
 /**
+ * The default workspace and version for GIS actions on this machine. Anyone may look; only a person in this machine's
+ * own app may change it. `allowed` says whether the allowed folders cover it (if not, actions on it are refused).
+ */
+const defaultConnectionView = (req: express.Request) => { const state = defaultConnection.state(); const ws = state.connection?.workspace;
+  return { ...state, allowed: !ws || allowedFolders.effective().some((f) => isInside(ws, f)), canEdit: isLocalUi(req), machine: config.machine }; };
+app.get('/api/default-connection', (req, res) => res.json(defaultConnectionView(req)));
+app.post('/api/default-connection', asyncRoute(async (req, res) => {
+  if (!localOnly(req, res, 'The default connection')) return;
+  const { connection } = await defaultConnection.set({ workspace: req.body.workspace, version: req.body.version }, config.user);
+  console.log(`Default connection: ${config.user} set ${connection!.workspace} @ ${connection!.version}.`);
+  broadcast('host'); res.json(defaultConnectionView(req));
+  void autoApproveSweep(emit).catch((e) => console.error('Auto-approve sweep failed', e)); // actions that waited for a workspace
+}));
+app.post('/api/default-connection/clear', asyncRoute(async (req, res) => {
+  if (!localOnly(req, res, 'The default connection')) return;
+  await defaultConnection.clear(); console.log(`Default connection: ${config.user} cleared it.`); broadcast('host'); res.json(defaultConnectionView(req));
+}));
+/**
  * Pictures pasted or attached in the app. Uploaded first, then named in the request or follow-up that sends them.
  * A page from another website may not upload; the file's own bytes must be PNG, JPEG, GIF or WebP.
  */
@@ -159,7 +178,7 @@ app.post('/api/requests', asyncRoute(async (req, res) => {
   const pack = findPack(String(req.body.pack)); if (!pack) return res.status(400).json({ error: 'Unknown domain pack' });
   let chosen: ReturnType<typeof categorize>;
   try { chosen = categorize(req.body.category ?? req.body.snapshot?.category, req.body.source, req.body.snapshot || {}); } catch { return res.status(400).json({ error: 'Category must be general or gis' }); }
-  const now = new Date().toISOString(); const captured = await adapter.capture(chosen.source, chosen.snapshot);
+  const now = new Date().toISOString(); const captured = await adapter.capture(chosen.source, withDefaultConnection(chosen.snapshot));
   const scopeTag = String(req.body.scopeTag || '').trim() || undefined; const screenshots = await checkScreenshots(req.body.screenshots);
   const record = RequestSchema.parse({ id: await store.nextId('AI'), uid: randomUUID(), pack: pack.id, source: chosen.source, question: req.body.question, scopeTag,
     snapshot: scrubSecrets(captured, pack.denyFields), screenshots, state: 'waiting-ai', waitingReason: 'New request', createdBy: config.user, createdAt: now, machine: config.machine, toolVersion: config.version });

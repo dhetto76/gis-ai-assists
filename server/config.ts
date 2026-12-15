@@ -20,7 +20,7 @@ export const config = {
   port: asInt(process.env.PORT, 4310),
   machine: process.env.GIS_MACHINE_ID || 'GIS-01',
   user: process.env.GIS_USER || process.env.USERNAME || 'Analyst',
-  version: '0.4.23',
+  version: '0.4.24',
   /** Full path of the Git executable used for every Git command. */
   git: process.env.GIS_AI_GIT || 'C:\\Apps\\PortableGit\\bin\\git.exe',
   dataDir,
@@ -48,6 +48,8 @@ export const config = {
   allowedFolders: asList(process.env.GIS_AI_ALLOWED_FOLDERS, ';').map((f) => path.resolve(f)),
   /** Local file holding the folders a person added in the app's "Allowed folders" panel (added to the list above). Never synced. */
   allowedFoldersFile: path.resolve(process.env.GIS_AI_ALLOWED_FOLDERS_FILE || './allowed-folders.local'),
+  /** Local file holding the workspace and version chosen in Settings › Default connection. Never synced. */
+  defaultConnectionFile: path.resolve(process.env.GIS_AI_DEFAULT_CONNECTION_FILE || './default-connection.local'),
   /** ArcGIS Pro's Python, used to run gis.* actions on this machine. */
   arcpy: { python: process.env.GIS_AI_ARCPY_PYTHON || 'C:\\Program Files\\ArcGIS\\Pro\\bin\\Python\\envs\\arcgispro-py3\\python.exe', timeout: asInt(process.env.GIS_AI_ARCPY_TIMEOUT_MS, 1_800_000) },
   /** Python used for py.run (plain Python, no workspace). Defaults to ArcGIS Pro's Python, which every GIS machine has. */

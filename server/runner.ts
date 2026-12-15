@@ -1,5 +1,6 @@
 import { config } from './config.js';
 import { autoApprove } from './auto-approve.js';
+import { defaultConnection } from './default-connection.js';
 import { actionRecord, dependentsToCancel, EmptyScopeError, FILES_TARGET, isEnterpriseWrite, isTransientError, needsWorkspace, resolveAutoTarget, runName, startBlocker, validateAction, validateTarget } from './actions.js';
 import { adapter, capData, resultForRecord, RunError } from './adapter.js';
 import { publish } from './relay.js';
@@ -7,7 +8,7 @@ import { publishRuns } from './runs.js';
 import { store, type RequestView } from './store.js';
 import type { Action, ActionRecord, ExecTarget } from './model.js';
 
-type Approval = { approval: 'manual' | 'auto'; workspaceSource: ActionRecord['workspaceSource'] };
+type Approval = { approval: 'manual' | 'auto'; workspaceSource: ActionRecord['workspaceSource'] | 'default-connection' };
 const busy = new Set<string>();
 const allActions = (request: RequestView) => request.replies.flatMap((r) => r.actions) as Action[];
 
@@ -19,9 +20,11 @@ export async function executeAction(request: RequestView, action: Action, rawTar
     action = validateAction(structuredClone(action));
     const blocker = startBlocker(action, request.actionRecords); if (blocker) throw new Error(blocker);
     const target: ExecTarget = action.type === 'run' ? validateTarget(action, rawTarget) : { workspace: '-', version: config.version };
-    const scope = { workspace: target.workspace, version: target.version, approval: how.approval, workspaceSource: needsWorkspace(action) ? how.workspaceSource : undefined, tool: action.type === 'run' ? action.tool : undefined };
+    // Recorded as 'chosen' (a person chose it in Settings): machines on an older version refuse a source they do not know.
+    const workspaceSource = how.workspaceSource === 'default-connection' ? 'chosen' : how.workspaceSource;
+    const scope = { workspace: target.workspace, version: target.version, approval: how.approval, workspaceSource: needsWorkspace(action) ? workspaceSource : undefined, tool: action.type === 'run' ? action.tool : undefined };
     const where = action.type === 'update' ? ` (install ${action.version})` : needsWorkspace(action) ? ` on ${target.version}` : action.type === 'run' && action.tool.startsWith('py.') ? ' (Python on this machine, no workspace)' : ' (file action; only folders in this machine\'s Allowed folders list)';
-    const source = { 'request-history': 'last manual approval for this request', 'user-history': 'your last manual approval', 'request-snapshot': 'the workspace on the request', chosen: 'chosen' }[how.workspaceSource ?? 'chosen'];
+    const source = { 'request-history': 'last manual approval for this request', 'user-history': 'your last manual approval', 'request-snapshot': 'the workspace on the request', 'default-connection': 'the default connection in Settings', chosen: 'chosen' }[how.workspaceSource ?? 'chosen'];
     const note = how.approval === 'auto' ? `Auto-approved${where}${needsWorkspace(action) ? ` (${source})` : ''}` : `Approved by user${where}`;
     await store.append('actions', actionRecord(request.uid, action.aid, 'approved', note, scope)); notify();
     await store.append('actions', actionRecord(request.uid, action.aid, 'running', 'Started through GIS runner', scope)); notify();
@@ -73,7 +76,7 @@ export async function autoApproveSweep(notify: () => void, log: (line: string) =
       if (startBlocker(action, request.actionRecords)) continue;
       const cap = autoApprovedCount(request.actionRecords) >= config.autoApprove.maxPerRequest;
       if (cap) { tried.add(key); log(`Auto-approve ${request.id}/${action.aid}: ${config.autoApprove.maxPerRequest} actions were already auto-approved on this request; waiting for a person.`); continue; }
-      const resolved = needsWorkspace(action) ? resolveAutoTarget(allRecords, request.uid, config.machine, config.user, request.snapshot, { workspace: action.workspace, version: action.version }) : { target: FILES_TARGET, source: 'chosen' as const };
+      const resolved = needsWorkspace(action) ? resolveAutoTarget(allRecords, request.uid, config.machine, config.user, request.snapshot, { workspace: action.workspace, version: action.version }, defaultConnection.current()) : { target: FILES_TARGET, source: 'chosen' as const };
       tried.add(key);
       if (!resolved.target) { log(`Auto-approve ${request.id}/${action.aid}: ${resolved.reason}`); continue; }
       if (!settings.enterpriseWrites && isEnterpriseWrite(action, resolved.target.workspace)) { log(`Auto-approve ${request.id}/${action.aid}: enterprise (.sde) edits are not auto-approved on this machine; waiting for a person.`); continue; }

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Check, CircleAlert, FolderOpen, HardDrive, RefreshCw, Settings as SettingsIcon, ShieldCheck, Sparkles, X, Zap } from 'lucide-react';
+import { Check, CircleAlert, Database, FolderOpen, HardDrive, RefreshCw, Settings as SettingsIcon, ShieldCheck, Sparkles, X, Zap } from 'lucide-react';
 import { api } from './api';
-import type { AllowedFolders, AutoApprove, Health, Release } from './types';
+import type { AllowedFolders, AutoApprove, DefaultConnection, Health, Release } from './types';
 
 /**
  * Settings for THIS machine, in one window opened from the machine name at the bottom of the sidebar (or from a
@@ -11,23 +11,23 @@ import type { AllowedFolders, AutoApprove, Health, Release } from './types';
  * it. Anything about a single request belongs in that request's thread or action card, not here.
  */
 type SectionProps = { notify: (s: string) => void };
-export type SectionId = 'folders' | 'auto-approve' | 'updates';
-const SECTIONS: { id: SectionId; label: string; icon: React.ReactNode; hint: string; Body: (p: SectionProps) => React.ReactElement }[] = [
-  { id: 'folders', label: 'Allowed folders', icon: <FolderOpen size={16}/>, hint: 'Where file and GIS actions may work', Body: AllowedFoldersSection },
-  { id: 'auto-approve', label: 'Auto-approve', icon: <Zap size={16}/>, hint: 'Let read-only actions run without a click', Body: AutoApproveSection },
-  { id: 'updates', label: 'Updates', icon: <RefreshCw size={16}/>, hint: 'Version, check and install', Body: UpdatesSection },
+export type SectionId = 'folders' | 'connection' | 'auto-approve' | 'updates';
+const SECTIONS: { id: SectionId; label: string; icon: React.ReactNode; Body: (p: SectionProps) => React.ReactElement }[] = [
+  { id: 'folders', label: 'Allowed folders', icon: <FolderOpen size={16}/>, Body: AllowedFoldersSection },
+  { id: 'connection', label: 'Default connection', icon: <Database size={16}/>, Body: DefaultConnectionSection },
+  { id: 'auto-approve', label: 'Auto-approve', icon: <Zap size={16}/>, Body: AutoApproveSection },
+  { id: 'updates', label: 'Updates', icon: <RefreshCw size={16}/>, Body: UpdatesSection },
 ];
 
 export function SettingsPanel({ machine, initial = 'folders', onClose, notify }: { machine: string; initial?: SectionId; onClose: () => void; notify: (s: string) => void }) {
   const [current, setCurrent] = useState<SectionId>(initial);
   const section = SECTIONS.find((s) => s.id === current) ?? SECTIONS[0];
   return <div className="modal-backdrop" onMouseDown={(e) => { if (e.currentTarget === e.target) onClose(); }}><div className="modal settings-modal">
-    <div className="modal-head"><div><span className="kicker">THIS MACHINE{machine ? ` · ${machine}` : ''}</span><h2><SettingsIcon size={18}/> Settings</h2><p>These settings apply to this machine only. The AI cannot change them.</p></div><button type="button" onClick={onClose}><X/></button></div>
+    <div className="modal-head"><div><span className="kicker">THIS MACHINE{machine ? ` · ${machine}` : ''}</span><h2><SettingsIcon size={18}/> Settings</h2><p>These settings apply to this machine only. The AI cannot change them.</p></div><button type="button" aria-label="Close settings" onClick={onClose}><X/></button></div>
     <div className="settings-body">
-      <nav className="settings-nav">{SECTIONS.map((s) => <button key={s.id} type="button" className={s.id === current ? 'active' : ''} onClick={() => setCurrent(s.id)}>{s.icon}<span><b>{s.label}</b><small>{s.hint}</small></span></button>)}</nav>
+      <nav className="settings-nav" aria-label="Settings">{SECTIONS.map((s) => <button key={s.id} type="button" className={s.id === current ? 'active' : ''} aria-current={s.id === current ? 'page' : undefined} onClick={() => setCurrent(s.id)}>{s.icon}{s.label}</button>)}</nav>
       <section className="settings-section"><section.Body notify={notify}/></section>
     </div>
-    <div className="modal-actions"><button type="button" className="cancel" onClick={onClose}>Close</button></div>
   </div></div>;
 }
 
@@ -63,6 +63,34 @@ function AllowedFoldersSection({ notify }: SectionProps) {
 }
 
 /**
+ * The .sde or .gdb and version GIS actions use on this machine when neither the action nor the request names one: it
+ * fills in the approval form, new GIS requests and auto-approved actions. Saved on this machine only.
+ */
+const isGdb = (path: string) => /\.gdb["\\/]*$/i.test(path.trim());
+function DefaultConnectionSection({ notify }: SectionProps) {
+  const [data, setData] = useState<DefaultConnection>(); const [workspace, setWorkspace] = useState(''); const [version, setVersion] = useState('');
+  const [busy, setBusy] = useState(false); const [error, setError] = useState('');
+  const load = (d: DefaultConnection) => { setData(d); setWorkspace(d.connection?.workspace ?? ''); setVersion(d.connection && !isGdb(d.connection.workspace) ? d.connection.version : ''); };
+  useEffect(() => { api.defaultConnection().then(load).catch((e) => setError(e instanceof Error ? e.message : 'Could not load the default connection')); }, []);
+  const gdb = isGdb(workspace); const saved = data?.connection; const readOnly = !data?.canEdit || busy;
+  const changed = workspace.trim() !== (saved?.workspace ?? '') || (!gdb && version.trim() !== (saved?.version ?? ''));
+  const run = async (work: () => Promise<DefaultConnection>, done: string) => { setBusy(true); setError(''); try { load(await work()); notify(done); } catch (e) { setError(e instanceof Error ? e.message : 'Could not save the default connection'); } finally { setBusy(false); } };
+  return <div className="connection-section">
+    <h3>Default connection</h3>
+    <p className="section-intro">The geodatabase GIS actions use when the request does not name one. It is filled in for you when you approve, and auto-approved actions use it without asking.</p>
+    {data && !data.canEdit && <p className="form-warn"><CircleAlert size={13}/> View only. Change it in the app on {data.machine} itself (localhost).</p>}
+    <label>Connection file or geodatabase <span>full path to a .sde or .gdb</span><input value={workspace} disabled={readOnly} onChange={(e) => setWorkspace(e.target.value)} placeholder="S:\GIS\Connections\water.sde"/></label>
+    <label>Version {gdb && <span>not needed for a file geodatabase</span>}<input value={gdb ? '' : version} disabled={readOnly || gdb} onChange={(e) => setVersion(e.target.value)} placeholder={gdb ? '' : 'e.g. DIDIT.QC or Default'}/></label>
+    {!gdb && /(^|\.)default$/i.test(version.trim()) && <p className="field-note">Reads work on Default. Edits to Default stay blocked, so choose a named version when you approve an edit.</p>}
+    {saved && !data.allowed && <p className="form-warn"><CircleAlert size={13}/> This connection is outside the allowed folders, so actions on it are refused. Add its folder under Allowed folders.</p>}
+    {error && <p className="form-error"><CircleAlert size={15}/>{error}</p>}
+    {data?.canEdit && <div className="section-actions">
+      {saved && <button type="button" className="cancel" disabled={busy} onClick={() => void run(api.clearDefaultConnection, 'Default connection cleared')}>Clear</button>}
+      <button type="button" className="send" disabled={busy || !changed || !workspace.trim() || (!gdb && !version.trim())} onClick={() => void run(() => api.setDefaultConnection(workspace, version), 'Default connection saved')}><Check size={17}/>{busy ? 'Saving…' : 'Save'}</button></div>}
+  </div>;
+}
+
+/**
  * Auto-approve: one switch, which tools it covers (reads, and optionally writes), and whether writes may also edit
  * enterprise (.sde) data. Saved on this machine only, and only from its own app. App updates are never auto-approved.
  */
@@ -85,7 +113,7 @@ function AutoApproveSection({ notify }: SectionProps) {
   const writesTicked = tools.some((t) => data?.eligible.find((e) => e.name === t)?.mode === 'write');
   return <div className="auto-approve-section">
     <h3>Auto-approve</h3>
-    <p className="section-intro">When on, the actions ticked below start by themselves on this machine, without anyone clicking Approve. GIS actions run on the workspace and version last approved by hand; if there is none yet, they wait for a person.{data?.maxPerRequest ? ` At most ${data.maxPerRequest} actions run by themselves on one request; after that each one waits for a person.` : ''}</p>
+    <p className="section-intro">When on, the actions ticked below start by themselves on this machine, without anyone clicking Approve. GIS actions run on the workspace last approved by hand on the same request, then the one written on the request, then the default connection. With no default they use the one you last approved by hand, or wait for a person.{data?.maxPerRequest ? ` At most ${data.maxPerRequest} actions run by themselves on one request; after that each one waits for a person.` : ''}</p>
     {data && !data.canEdit && <p className="form-warn"><CircleAlert size={13}/> View only. Change auto-approve in the app on {data.machine} itself (localhost).</p>}
     <label className="switch-row"><input type="checkbox" checked={enabled} disabled={readOnly} onChange={(e) => setEnabled(e.target.checked)}/><span className="switch" aria-hidden/><span><b>{enabled ? 'Auto-approve is on' : 'Auto-approve is off'}</b><small>{data?.source === 'env' ? 'Using the starting value from .env until you save here.' : data?.updatedAt ? `Saved by ${data.updatedBy || 'someone'} on ${new Date(data.updatedAt).toLocaleString()}.` : ''}</small></span></label>
     <h4>Reads</h4>

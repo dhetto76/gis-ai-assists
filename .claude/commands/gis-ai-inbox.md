@@ -92,7 +92,7 @@ When a reply from **AI Assist (development)** is the latest entry, the work for 
 
 Also:
 
-- Every GIS `run` action is executed with an explicit workspace/version that is chosen at approval. Never rely on a machine default. File tools and `py.run` need none.
+- Every GIS `run` action is executed with an explicit workspace/version that is chosen at approval. A machine can have a **Settings › Default connection** (from 0.4.24): it fills in the approval form, GIS requests sent without a workspace, and auto-approved actions. So never ask the person which connection to use when `snapshot.workspace` or an earlier action record already shows it; name it in the action's `workspace`. If someone asks where to set the default, point them there. File tools and `py.run` need none.
 - **Attach only the first action.** When a later action depends on an earlier one (for example, a recheck after a repair), wait for the first result to come back, then add the next action with `"dependsOn": "<aid of the first>"`. A dependent action never starts until its dependency is Done, and it is cancelled if that dependency fails or is rejected.
 - Writes on enterprise data need a named, non-default version (a file geodatabase has none). Writes may be auto-approved on machines that chose to; DEFAULT/production writes are always blocked.
 
