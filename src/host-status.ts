@@ -1,4 +1,4 @@
-import type { Health } from './types.js';
+import type { Health, Request } from './types.js';
 import { syncProblem } from './sync-status.js';
 
 export const clock = (iso?: string) => iso ? new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
@@ -34,6 +34,20 @@ export function hostLine(host: Health['host'] | undefined, sync: Health['sync'] 
     case 'offline': return { title: 'AI host seems to be offline', detail: `No signal from it since ${clock(host.since)}. This waits safely until it is started again (start-host.bat on the AI host PC).` };
     default: return { title: 'Waiting for AI host', detail: 'Queued safely. The AI host picks it up on its next check (every few minutes).' };
   }
+}
+
+/**
+ * A request the AI host is working on right now shows as Running, not as waiting. This comes from the host's signal and
+ * is never stored: when the host finishes, fails or goes offline, the request is back in its recorded state. A request
+ * already answered in this round, or with an action to approve, keeps waiting for the person.
+ */
+export function withHostWork<T extends Pick<Request, 'id' | 'state' | 'waitingReason'>>(request: T, host: Health['host'] | undefined): T & { aiWorking?: boolean } {
+  if (!host?.ids?.includes(request.id)) return request;
+  if (host.state === 'answering' && request.state === 'waiting-ai') return { ...request, state: 'running', waitingReason: 'AI is answering', aiWorking: true };
+  // While a new version is built, the latest reply only says that it is coming: nothing for the person to do yet.
+  const nothingToApprove = request.state === 'waiting-user' && request.waitingReason === 'Reply to review';
+  if (host.state === 'building' && (request.state === 'waiting-ai' || nothingToApprove)) return { ...request, state: 'running', waitingReason: `AI is building ${host.version ? `version ${host.version}` : 'a new version'}`, aiWorking: true };
+  return request;
 }
 
 /** The AI host line in the sidebar: what it is doing, for whom, and for how long. */

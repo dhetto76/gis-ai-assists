@@ -41,6 +41,13 @@ export function stateTabs(requests: RowFacts[]): StateTab[] {
   ];
 }
 
+/** "Running", with what is running: the AI answering or building, or an action on a GIS machine. */
+export function runningChip(r: RowFacts): string | undefined {
+  if (r.archived || r.closed || r.state !== 'running') return undefined;
+  const reason = (r.waitingReason || '').trim();
+  return reason ? `Running · ${reason}` : 'Running';
+}
+
 /** Expanded rows: opening one leaves the others as they are. */
 export const toggleExpanded = (expanded: string[], uid: string): string[] => expanded.includes(uid) ? expanded.filter((u) => u !== uid) : [...expanded, uid];
 

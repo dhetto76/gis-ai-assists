@@ -3,13 +3,13 @@ const json = async <T,>(url: string, init?: RequestInit): Promise<T> => { const 
 export const api = {
   requests: () => json<Request[]>('/api/requests'), packs: () => json<Pack[]>('/api/packs'), health: () => json<Health>('/api/health'),
   create: (body: unknown) => json('/api/requests', { method: 'POST', body: JSON.stringify(body) }),
-  /** `confirmation` is UPDATE for an app update; `confirmEnterprise` is the ticked box for an edit to enterprise (.sde) data. */
+  /** `confirmEnterprise` is the ticked box for an edit to enterprise (.sde) data. */
   approve: (uid: string, aid: string, target: { workspace: string; version: string }, confirmation = '', confirmEnterprise = false) => json(`/api/requests/${uid}/actions/${aid}/approve`, { method: 'POST', body: JSON.stringify({ ...target, confirmation, confirmEnterprise }) }),
   followUp: (uid: string, text: string, screenshots: string[] = []) => json(`/api/requests/${uid}/messages`, { method: 'POST', body: JSON.stringify({ text, screenshots }) }),
   /** Uploads one pasted or attached picture; returns the name to send with the request or follow-up. */
   uploadScreenshot: (dataUrl: string) => json<{ name: string }>('/api/screenshots', { method: 'POST', body: JSON.stringify({ dataUrl }) }),
   checkUpdate: () => json<UpdateCheck>('/api/update/check', { method: 'POST', body: '{}' }),
-  install: (version: string, confirmation: string) => json<{ from: string; to: string }>('/api/update', { method: 'POST', body: JSON.stringify({ version, confirmation }) }),
+  install: (version: string) => json<{ from: string; to: string }>('/api/update', { method: 'POST', body: JSON.stringify({ version }) }),
   allowedFolders: () => json<AllowedFolders>('/api/allowed-folders'),
   allowFolder: (path: string, confirmation: string) => json<AllowedFolders>('/api/allowed-folders', { method: 'POST', body: JSON.stringify({ path, confirmation }) }),
   removeFolder: (path: string) => json<AllowedFolders>('/api/allowed-folders/remove', { method: 'POST', body: JSON.stringify({ path }) }),

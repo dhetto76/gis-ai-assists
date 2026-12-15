@@ -3,10 +3,10 @@ import { Activity, Archive, ArrowUp, ArchiveRestore, Bot, Check, ChevronDown, Ch
 import { api } from './api';
 import type { Action, ActionRecord, AllowedFolders, Health, Pack, Release, Reply, Request, Tool } from './types';
 import { syncProblem } from './sync-status';
-import { clock, hostBrief, hostLine } from './host-status';
+import { clock, hostBrief, hostLine, withHostWork } from './host-status';
 import { AttachButton, MAX_PICTURES, PictureTray, SentPictures, usePictures } from './pictures';
 import { SettingsPanel, type SectionId } from './settings';
-import { rowPill, showBackToTop, sourceChip, stateTabs, toggleExpanded, waitingChip } from './request-row';
+import { rowPill, runningChip, showBackToTop, sourceChip, stateTabs, toggleExpanded, waitingChip } from './request-row';
 
 /** What an action card needs to know about the machine this page runs on. */
 type Here = { machine: string; allowedFolders?: number; openFolders: () => void; host?: Health['host']; sync?: Health['sync'] };
@@ -22,7 +22,9 @@ const categoryOf = (r: Request) => r.snapshot.category === 'gis' || r.snapshot.c
 type Flash = { requestUid: string; replyUid: string; nonce: number };
 
 export function App() {
-  const now = useNow(); const [requests, setRequests] = useState<Request[]>([]); const [packs, setPacks] = useState<Pack[]>([]); const [health, setHealth] = useState<Health>({ version: '', machine: '', user: '', relay: '', autoApprove: { enabled: false, tools: [] } });
+  const now = useNow(); const [stored, setRequests] = useState<Request[]>([]); const [packs, setPacks] = useState<Pack[]>([]); const [health, setHealth] = useState<Health>({ version: '', machine: '', user: '', relay: '', autoApprove: { enabled: false, tools: [] } });
+  /** The stored requests, with the ones the AI host is working on now shown as Running. */
+  const requests = useMemo(() => stored.map((r) => withHostWork(r, health.host)), [stored, health.host]);
   /** Rows opened in place (by uid). Kept across refreshes; several may be open at once. */
   const [expanded, setExpanded] = useState<string[]>([]); const [creating, setCreating] = useState(false); const [query, setQuery] = useState(''); const [stateFilter, setStateFilter] = useState('all'); const [machineFilter, setMachineFilter] = useState('all');
   const [loading, setLoading] = useState(true); const [toast, setToast] = useState(''); const [flash, setFlash] = useState<Flash>(); const [settings, setSettings] = useState<SectionId>();
@@ -38,17 +40,19 @@ export function App() {
     const tick = setInterval(() => void api.health().then(setHealth).catch(() => undefined), 60_000); return () => { clearInterval(tick); events.close(); }; }, [refresh, notify]);
   const machines = useMemo(() => [...new Set(requests.map((r) => r.machine))].sort(), [requests]);
   /** Archived requests show only under the "Archived" filter; every other view leaves them out. */
-  const matches = useCallback((r: Request, q = query, s = stateFilter, m = machineFilter) => (s === 'archived' ? !!r.archived : !r.archived && (s === 'all' || r.state === s)) &&(m === 'all' || r.machine === m) && `${r.id} ${r.question} ${r.pack} ${scopeOf(r) || ''}`.toLowerCase().includes(q.toLowerCase()), [query, stateFilter, machineFilter]);
-  const filtered = useMemo(() => requests.filter((r) => matches(r)), [requests, matches]);
+  const inTab = (r: Request, s: string) => s === 'archived' ? !!r.archived : !r.archived && (s === 'all' || r.state === s);
+  /** The requests the search box and the machine filter leave. The list and the tab counts both use these, so each count is what its tab shows. */
+  const inView = useMemo(() => requests.filter((r) => (machineFilter === 'all' || r.machine === machineFilter) && `${r.id} ${r.question} ${r.pack} ${scopeOf(r) || ''}`.toLowerCase().includes(query.toLowerCase())), [requests, query, machineFilter]);
+  const filtered = inView.filter((r) => inTab(r, stateFilter));
   const toggle = useCallback((uid: string) => setExpanded((e) => toggleExpanded(e, uid)), []);
   const listRef = useRef<HTMLDivElement>(null); const [atDepth, setAtDepth] = useState(false);
   const notifyCopy = useCallback((id: string) => void copyText(id).then((ok) => notify(ok ? `${id} copied` : `Could not copy ${id}`)), [notify]);
-  const counts = { ai: requests.filter((r) => r.state === 'waiting-ai').length, you: requests.filter((r) => r.state === 'waiting-user').length, running: requests.filter((r) => r.state === 'running').length };
+  const waitingForYou = requests.filter((r) => r.state === 'waiting-user').length;
   const latestOverall = useMemo(() => requests.flatMap((r) => r.replies.filter((reply) => reply.via !== 'person').map((reply) => ({ request: r, reply }))).sort((a, b) => b.reply.at.localeCompare(a.reply.at))[0], [requests]);
 
   const openLatest = () => {
     if (!latestOverall) return;
-    if (!matches(latestOverall.request)) { setQuery(''); setStateFilter('all'); setMachineFilter('all'); }
+    if (!filtered.includes(latestOverall.request)) { setQuery(''); setStateFilter('all'); setMachineFilter('all'); }
     const uid = latestOverall.request.uid; setExpanded((e) => e.includes(uid) ? e : [...e, uid]);
     setFlash({ requestUid: latestOverall.request.uid, replyUid: latestOverall.reply.uid, nonce: Date.now() });
   };
@@ -57,7 +61,7 @@ export function App() {
     <aside className="sidebar">
       <div className="brand"><div className="brandmark"><Map size={20}/></div><div><strong>GIS AI</strong><span>ASSIST</span></div></div>
       <button className="new-button" onClick={() => setCreating(true)}><MessageSquarePlus size={18}/> New request <kbd>N</kbd></button>
-      <nav><p>Workspace</p><button className="nav-active"><Layers3 size={18}/> Requests {counts.you > 0 && <em className="nav-badge" title={`${counts.you} waiting for you`}>{counts.you}</em>}<b>{requests.filter((r) => !r.archived).length}</b></button></nav>
+      <nav><p>Workspace</p><button className="nav-active"><Layers3 size={18}/> Requests {waitingForYou > 0 && <em className="nav-badge" title={`${waitingForYou} waiting for you`}>{waitingForYou}</em>}<b>{requests.filter((r) => !r.archived).length}</b></button></nav>
       <div className="sidebar-status"><div><span className="pulse"/><strong>AI Host</strong><small>{hostBrief(health.host, health.relay, now)}</small></div><Radio size={17}/></div>
       <button className="identity" onClick={() => setSettings(health.release && health.allowedFolders !== 0 ? 'updates' : 'folders')} title="Settings for this machine (allowed folders, …)"><div className="avatar">{health.machine.slice(0,2)}</div><div><strong>{health.machine}</strong><small>GIS machine · v{health.version}{health.autoApprove.enabled ? ' · auto-approve on' : ''}</small></div><span className="identity-gear"><Settings size={16}/>{(health.allowedFolders === 0 || health.release) && <i className="attention" title={[health.release && `Version ${health.release.version} is available`, health.allowedFolders === 0 && 'No folders allowed yet: file actions are refused'].filter(Boolean).join(' · ')}/>}</span></button>
     </aside>
@@ -65,14 +69,14 @@ export function App() {
       <div className="topbar"><div className="search"><Search size={16}/><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search requests…" aria-label="Search requests"/></div>
         <div className="head-actions"><button className="icon-button" onClick={() => void refresh()} title="Refresh"><RefreshCw size={17}/></button><button className="latest-button" disabled={!latestOverall} onClick={openLatest} title={latestOverall ? `${latestOverall.request.id} · ${formatDate(latestOverall.reply.at)}` : 'No replies yet'}><CornerDownRight size={16}/> Latest reply</button></div></div>
       <header title="Every question, answer, and approved GIS action in one place."><h1>Requests</h1>
-        <section className="stat-strip" aria-label="Request status">
-          <Stat icon={<Bot/>} value={counts.ai} label="Waiting for AI" tone="violet"/><Stat icon={<Clock3/>} value={counts.you} label="Waiting for you" tone="amber"/><Stat icon={<Activity/>} value={counts.running} label="Running now" tone="blue"/>{syncProblem(health.sync) ? <div className="relay-card failing" title={`Replies cannot arrive: ${syncProblem(health.sync)?.cause}. ${syncProblem(health.sync)?.detail || ''}`}><span className="pulse"/><b>Sync failing since {clock(syncProblem(health.sync)?.since)}</b><small>Replies cannot arrive: {syncProblem(health.sync)?.cause}.</small></div>
+        <section className="stat-strip" aria-label="Delivery status">
+          {syncProblem(health.sync) ? <div className="relay-card failing" title={`Replies cannot arrive: ${syncProblem(health.sync)?.cause}. ${syncProblem(health.sync)?.detail || ''}`}><span className="pulse"/><b>Sync failing since {clock(syncProblem(health.sync)?.since)}</b><small>Replies cannot arrive: {syncProblem(health.sync)?.cause}.</small></div>
             : <div className="relay-card"><span className="pulse"/><b>Delivery active</b><small>{health.relay === 'connected' ? 'Replies arrive by push' : 'Using 3-minute fallback sync'}</small></div>}
         </section></header>
       {health.release && <UpdateBanner release={health.release} current={health.version} onOpen={() => setSettings('updates')}/>}
       <section className="workspace">
         <div className="list-panel">
-          <div className="toolbar"><div className="tabs" role="tablist" aria-label="Request state">{stateTabs(requests).map((t) => <button type="button" role="tab" key={t.value} aria-selected={stateFilter === t.value} className={stateFilter === t.value ? 'on' : ''} onClick={() => setStateFilter(t.value)}>{t.label}{t.count > 0 && <span>{t.count}</span>}</button>)}</div>
+          <div className="toolbar"><div className="tabs" role="tablist" aria-label="Request state">{stateTabs(inView).map((t) => <button type="button" role="tab" key={t.value} aria-selected={stateFilter === t.value} className={stateFilter === t.value ? 'on' : ''} onClick={() => setStateFilter(t.value)}>{t.label}{t.count > 0 && <span>{t.count}</span>}</button>)}</div>
             <select value={machineFilter} onChange={(e) => setMachineFilter(e.target.value)} title="Machine"><option value="all">All machines</option>{machines.map((m) => <option key={m} value={m}>{m}</option>)}</select></div>
           {machineFilter !== 'all' && <div className="filter-banner"><Filter size={14}/><span><b>Filtered</b> to machine {machineFilter} · showing {filtered.length} of {requests.length} requests</span><button onClick={() => setMachineFilter('all')}>Show all machines</button></div>}
           <div className="list-head" aria-hidden="true"><span className="col-chevron"/><span className="col-id">Request</span><span className="col-status">Status</span><span>Question</span></div>
@@ -88,13 +92,12 @@ export function App() {
   </div>;
 }
 
-function Stat({ icon, value, label, tone }: { icon: React.ReactNode; value: number; label: string; tone: string }) { return <div className={`stat ${tone}`}><div className="stat-icon">{icon}</div><div><b>{value}</b><span>{label}</span></div></div>; }
 function Empty({ text }: { text: string }) { return <div className="empty"><Sparkles size={24}/><p>{text}</p></div>; }
 function ScopeTag({ value }: { value?: string }) { return value ? <span className="scope-tag" title="Scope unit">{value}</span> : null; }
 const pillIcon = { answered: CircleCheck, open: Clock3, closed: Lock, archived: Archive } as const;
 /** One line per request: chevron, id (copy), state pill, source / waiting chips, scope and question. Click to open it in place. */
 function RequestRow({ request, open, pack, onToggle, onCopy }: { request: Request; open: boolean; pack: string; onToggle: () => void; onCopy: () => void }) {
-  const pill = rowPill(request); const Icon = pillIcon[pill.kind]; const source = sourceChip(request.source); const waiting = waitingChip(request); const scope = scopeOf(request);
+  const pill = rowPill(request); const Icon = pillIcon[pill.kind]; const source = sourceChip(request.source); const waiting = waitingChip(request); const running = runningChip(request); const scope = scopeOf(request);
   const replies = request.replies.length;
   const info = [stateMeta[request.state]?.label, pack, request.machine, relative(request.createdAt), replies && `${replies} repl${replies === 1 ? 'y' : 'ies'}`].filter(Boolean).join(' · ');
   return <div className="request-row" onClick={onToggle} title={info}>
@@ -103,6 +106,7 @@ function RequestRow({ request, open, pack, onToggle, onCopy }: { request: Reques
     <span className={`row-pill ${pill.tone}`}><Icon size={13}/>{pill.label}</span>
     {source && <span className="row-chip">{source}</span>}
     {waiting && <span className="row-chip waiting-chip" title={request.waitingReason}>{waiting}</span>}
+    {running && <span className="row-chip running-chip">{running}</span>}
     <span className="row-question">{scope && <>{scope} — </>}{request.question}</span>
   </div>;
 }
@@ -129,7 +133,7 @@ function RequestDetail({ request, pack, tools, flash, onClose, notify, here }: {
         {request.replies.map((reply) => reply.via === 'person'
           ? <div id={`reply-${reply.uid}`} className="timeline-item user" key={reply.uid}><div className="timeline-dot">{reply.by.slice(0,1)}</div><div className="message follow-up"><div className="message-meta"><b>{reply.by}</b><span>{formatDate(reply.at)} · follow-up</span></div>{(reply.message || !reply.screenshots?.length) && <p>{reply.message || reply.sections.conclusion}</p>}<SentPictures names={reply.screenshots}/></div></div>
           : <div id={`reply-${reply.uid}`} className={`timeline-item ai ${flashing === reply.uid ? 'flash' : ''}`} key={reply.uid}><div className="timeline-dot"><Bot size={17}/></div><div className="message ai-message"><div className="message-meta"><b>AI Assist</b><span>{formatDate(reply.at)} · v{reply.version}{reply.format === 'legacy' ? ' · earlier format' : ''}</span></div><ReplyView reply={reply}/>{reply.actions.map((action) => <ActionCard key={action.aid} request={request} action={action} tool={tools.find((t) => t.name === action.tool)} notify={notify} here={here}/>)}</div></div>)}
-        {open && (!latest || awaitingAi) && <div className="thinking"><span className="thinking-orb"><Bot size={17}/></span><div><b>{hostLine(here.host, here.sync, request.id, now).title}</b><p>{hostLine(here.host, here.sync, request.id, now).detail}</p></div><span className="dots"><i/><i/><i/></span></div>}</div></div>
+        {open && (!latest || awaitingAi || request.aiWorking) && <div className="thinking"><span className="thinking-orb"><Bot size={17}/></span><div><b>{hostLine(here.host, here.sync, request.id, now).title}</b><p>{hostLine(here.host, here.sync, request.id, now).detail}</p></div><span className="dots"><i/><i/><i/></span></div>}</div></div>
     {open && <FollowUp request={request} notify={notify}/>}
     <footer className="detail-footer"><span><ShieldCheck size={15}/> Append-only audit trail</span><span>Created {formatDate(request.createdAt)}</span></footer>
   </article>;
@@ -269,7 +273,7 @@ function ActionParameters({ action, tool }: { action: Action; tool?: Tool }) {
   </details>;
 }
 
-/** A newer release exists. Installing needs UPDATE typed, so the button opens Settings › Updates where that is done. */
+/** A newer release exists. The button opens Settings › Updates, where one click installs it. */
 function UpdateBanner({ release, current, onOpen }: { release: Release; current: string; onOpen: () => void }) {
   const [open, setOpen] = useState(false);
   return <div className={`update-banner${open ? ' open' : ''}`}><Sparkles size={15}/><div role="button" tabIndex={0} aria-expanded={open} title={open ? 'Show less' : 'Show the whole summary'} onClick={() => setOpen(!open)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpen(!open); } }}><b>Version {release.version} is available</b> <small>(this machine: {current}{release.requestId ? ` · built for ${release.requestId}` : ''})</small> <span className="update-summary">{release.summary}</span></div><button onClick={onOpen} title="Installing asks you to type UPDATE in Settings › Updates">Install update</button></div>;

@@ -44,7 +44,7 @@ GIS_AI_RELAY_ENABLED=true
 GIS_AI_RELAY_TOPIC=gis-ai-<long random text, kept private>
 ```
 
-With the relay on, signals carry only these words, never request content: `ai-request` (a message is waiting), `ai-reply` (replies were pushed; apps pull at once), and `host-idle` / `host-answering` / `host-building` (what the host is doing; `host-idle` after every round doubles as a heartbeat). Waiting requests and the sidebar show the host as *answering now*, *building a new version*, *online*, or *offline* when it has been silent for three rounds.
+With the relay on, signals carry only these words, never request content: `ai-request` (a message is waiting), `ai-reply` (replies were pushed; apps pull at once), and `host-idle` / `host-answering` / `host-building` (what the host is doing; `host-idle` after every round doubles as a heartbeat). Waiting requests and the sidebar show the host as *answering now*, *building a new version*, *online*, or *offline* when an idle host has been silent for three checks. A request the host is answering, or building a version for, shows as **Running** until the host is done with it.
 
 **`data/` syncs both ways through Git, with no manual commands.** `data/` must be its own repository with an upstream branch.
 
@@ -67,7 +67,7 @@ Paste a screenshot into the question or the reply box with **Ctrl+V**, drop an i
 
 After an update the open page reloads itself once the app is back on the new version.
 
-**Finding new versions.** A machine learns of a new version in two ways: release records the AI host writes to the synced data folder (within about a minute), and the `v<version>` tags on GitHub, checked shortly after start and every 6 hours (`GIS_AI_UPDATE_CHECK_MS`). Either one shows the "Version X is available" banner and an amber dot on the machine name. **Settings → Updates** shows the current version, has a **Check for updates** button that does both checks at once, and installs the new version after you type UPDATE.
+**Finding new versions.** A machine learns of a new version in two ways: release records the AI host writes to the synced data folder (within about a minute), and the `v<version>` tags on GitHub, checked shortly after start and every 6 hours (`GIS_AI_UPDATE_CHECK_MS`). Either one shows the "Version X is available" banner and an amber dot on the machine name. **Settings → Updates** shows the current version, has a **Check for updates** button that does both checks at once, and installs the new version with one click.
 
 ## Where things go in the app
 
@@ -92,7 +92,7 @@ At most `GIS_AI_AUTO_APPROVE_MAX_PER_REQUEST` (15) actions run by themselves on 
 
 Auto-approve can also be turned on or off in the app: **Settings › Auto-approve** (click the machine name at the bottom of the sidebar). Pick which tools it covers there: reads, and writes too if you want them to run by themselves (auto data repair). Ticked GIS writes run by themselves on a file geodatabase; on enterprise data (`.sde`) only when **Include edits to enterprise geodatabases** is also on. Writes to DEFAULT/production stay blocked and app updates always need a person. The choice is saved in `auto-approve.local` (`GIS_AI_AUTO_APPROVE_FILE`, git-ignored, never synced), applies at once, and wins over the `.env` values above. Like allowed folders, only the app on that machine itself (localhost) can change it.
 
-**Approving by hand.** One click approves an action. An edit to enterprise data (a GIS write on a `.sde` workspace) also asks you to tick a box confirming you checked it. Nothing asks you to type REPAIR any more (since 0.4.8); app updates still ask for UPDATE.
+**Approving by hand.** One click approves an action. An edit to enterprise data (a GIS write on a `.sde` workspace) also asks you to tick a box confirming you checked it. Nothing asks you to type a word any more: REPAIR went in 0.4.8 and UPDATE in 0.4.22; an app update installs with one click.
 
 **Closing and archiving.** Under each request's title: **Close request** (optional note) stops the thread. No follow-ups or approvals are accepted, and the AI leaves it alone. **Reopen** brings it back. **Archive** closes it and hides it from the list; it is under **Archived** in the state filter, and **Restore** puts it back as it was. Nothing is deleted: each change is a record in `data/status/`, synced like the rest.
 
@@ -114,7 +114,7 @@ When a request needs something the app cannot do yet, the AI builds it and every
 1. **The inbox round** writes `logs/develop/<AI id>.json` (what to build) and tells the requester a new version is coming.
 2. **The AI host** checks out `origin/main` into a separate worktree (`<app folder>.develop`) and runs `/gis-ai-develop` there ([.claude/commands/gis-ai-develop.md](.claude/commands/gis-ai-develop.md)). That round may only edit files in the worktree and run tests and builds.
 3. **The host's own code** ([server/develop.ts](server/develop.ts)) refuses the change if it touches the release pipeline, the start scripts, the AI's permissions or the package list. Otherwise it sets the next version, runs `npm test` and `npm run build` itself, and only then commits, tags `v<version>` and pushes to `main`.
-4. **The request gets an "Update to <version>" action**, and every machine shows an *update available* banner. A person types **UPDATE**; the app fast-forwards to that tag, rebuilds and restarts (`start-remote.bat` relaunches it). If anything fails it rolls back to the previous version ([server/self-update.ts](server/self-update.ts)).
+4. **The request gets an "Update to <version>" action**, and every machine shows an *update available* banner. A person approves it with one click; the app fast-forwards to that tag, rebuilds and restarts (`start-remote.bat` relaunches it). If anything fails it rolls back to the previous version ([server/self-update.ts](server/self-update.ts)).
 5. **The AI host updates itself**: before each round it fast-forwards to `origin/main` and restarts, when it is on `main` with no local edits.
 
 Requirements: each machine's app folder is a Git clone of the app repository that can fetch from it, and the AI host can push to `main`. A machine on a version before 0.4.0 must be updated by hand once (pull, then restart with the new `start-*.bat`). Settings: `GIS_AI_DEVELOP=false` turns development rounds off; `GIS_AI_HOST_AUTO_PULL=false` stops the host updating itself; `GIS_AI_DEVELOP_TIMEOUT_MS` (default 60 min).

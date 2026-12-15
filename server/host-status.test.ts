@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseSignal, signalMessage } from './relay.js';
-import { elapsed, hostBrief, hostLine } from '../src/host-status.js';
+import { elapsed, hostBrief, hostLine, withHostWork } from '../src/host-status.js';
 
 const event = (message: string) => `data: ${JSON.stringify({ message, time: 1765699980 })}`;
 
@@ -17,6 +17,27 @@ describe('host signals carry request ids and the build version (FR-13)', () => {
     expect(signalMessage('host-answering', { ids: ['AI0007', 'drop table', 'secret text'], version: 'v1; rm' })).toBe('host-answering|AI0007');
     expect(parseSignal(event('host-building|<script>|9.9'))).toEqual({ signal: 'host-building', at: expect.any(String) });
     expect(parseSignal(event('nonsense|AI0001'))).toBeUndefined();
+  });
+});
+
+describe('a request the AI host is working on shows as Running', () => {
+  const waiting = { id: 'AI0007', state: 'waiting-ai', waitingReason: 'New request' };
+  const review = { id: 'AI0007', state: 'waiting-user', waitingReason: 'Reply to review' };
+  it('while it is answered, and only that request', () => {
+    const host = { state: 'answering' as const, ids: ['AI0007'] };
+    expect(withHostWork(waiting, host)).toMatchObject({ state: 'running', waitingReason: 'AI is answering', aiWorking: true });
+    expect(withHostWork({ ...waiting, id: 'AI0009' }, host).state).toBe('waiting-ai');
+    expect(withHostWork(review, host)).toBe(review); // answered, the round goes on for others
+    expect(withHostWork({ ...waiting, state: 'closed' }, host).state).toBe('closed');
+  });
+  it('while a version is built for it, unless an action waits for approval', () => {
+    const host = { state: 'building' as const, ids: ['AI0007'], version: '0.4.19' };
+    expect(withHostWork(review, host)).toMatchObject({ state: 'running', waitingReason: 'AI is building version 0.4.19' });
+    expect(withHostWork({ ...review, waitingReason: 'Action approval' }, host).state).toBe('waiting-user');
+  });
+  it('goes back to waiting when the host is idle, offline or unknown', () => {
+    for (const state of ['idle', 'offline', 'unknown'] as const) expect(withHostWork(waiting, { state })).toBe(waiting);
+    expect(withHostWork(waiting, undefined)).toBe(waiting);
   });
 });
 

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { rowPill, showBackToTop, sourceChip, stateTabs, toggleExpanded, waitingChip } from '../src/request-row.js';
+import { rowPill, runningChip, showBackToTop, sourceChip, stateTabs, toggleExpanded, waitingChip } from '../src/request-row.js';
 
 describe('request list row', () => {
   it('shows Answered, Open, Closed and Archived pills', () => {
@@ -32,6 +32,11 @@ describe('request list row', () => {
     expect(Object.fromEntries(tabs.map((t) => [t.value, t.count]))).toEqual({ all: 3, 'waiting-ai': 0, 'waiting-user': 2, running: 0, closed: 0, archived: 1 });
   });
 
+  it('shows what is running, for the AI and for actions', () => {
+    expect(runningChip({ state: 'running', waitingReason: 'AI is answering' })).toBe('Running · AI is answering');
+    expect(runningChip({ state: 'waiting-ai', waitingReason: 'New request' })).toBeUndefined();
+  });
+
   it('opens and closes rows independently', () => {
     const one = toggleExpanded([], 'a');
     const two = toggleExpanded(one, 'b');
@@ -52,10 +57,16 @@ describe('compact Requests page top', () => {
   const app = readFileSync(fileURLToPath(new URL('../src/App.tsx', import.meta.url)), 'utf8');
   const css = readFileSync(fileURLToPath(new URL('../src/styles.css', import.meta.url)), 'utf8');
 
-  it('puts the status chips on the title line and drops the subtitle', () => {
+  it('counts each state once, on the tabs, over the same search and machine as the list', () => {
+    expect(app).not.toContain('<Stat ');
+    expect(app).toContain('stateTabs(inView)');
+    expect(app).toContain('inView.filter((r) => inTab(r, stateFilter))');
+  });
+
+  it('puts the sync chip on the title line and drops the subtitle', () => {
     expect(app).toMatch(/<header[^>]*><h1>Requests<\/h1>\s*<section className="stat-strip"/);
     expect(app).not.toMatch(/<header><div><h1>Requests<\/h1><p>/);
-    for (const label of ['Waiting for AI', 'Waiting for you', 'Running now', 'Delivery active', 'Sync failing since']) expect(app).toContain(label);
+    for (const label of ['Delivery active', 'Sync failing since']) expect(app).toContain(label);
   });
 
   it('keeps the update banner on one line with an Install update button that opens Settings › Updates', () => {

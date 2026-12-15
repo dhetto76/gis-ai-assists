@@ -98,7 +98,7 @@ export function waitingOnPeople(view: RequestView[], current: string): string[] 
       const gate = dependencyGate(action, request.actionRecords);
       if (gate.status === 'cancel') continue;
       const what = action.type === 'update' ? `update to ${action.version}` : `${action.mode} ${action.tool}`;
-      let step = last ? 'retry it there (transient platform error)' : action.type === 'update' ? 'type UPDATE there' : 'approve it there';
+      let step = last ? 'retry it there (transient platform error)' : action.type === 'update' ? 'approve the update there' : 'approve it there';
       if (gate.status === 'wait') step = gate.reason.replace(/\.$/, '').replace(/^Waits/, 'waits');
       else if (!versionAtLeast(current, action.requiresVersion)) step = `needs version ${action.requiresVersion}, newer than this host's ${current}`;
       if (action.type === 'update' && !versionAtLeast(action.version, current)) step = `superseded: ${current} is out (any update includes it); reject it there`;

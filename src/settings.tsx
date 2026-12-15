@@ -108,7 +108,7 @@ function AutoApproveSection({ notify }: SectionProps) {
  */
 function UpdatesSection({ notify }: SectionProps) {
   const [health, setHealth] = useState<Health>(); const [release, setRelease] = useState<Release>(); const [checkedAt, setCheckedAt] = useState<string>();
-  const [checking, setChecking] = useState(false); const [installing, setInstalling] = useState(false); const [confirmation, setConfirmation] = useState(''); const [error, setError] = useState(''); const [checked, setChecked] = useState(false);
+  const [checking, setChecking] = useState(false); const [installing, setInstalling] = useState(false); const [error, setError] = useState(''); const [checked, setChecked] = useState(false);
   useEffect(() => { api.health().then((h) => { setHealth(h); setRelease(h.release); setCheckedAt(h.updateCheck?.at); if (h.updateCheck?.error) setError(h.updateCheck.error); }).catch(() => undefined); }, []);
   const check = async () => {
     setChecking(true); setError('');
@@ -117,7 +117,7 @@ function UpdatesSection({ notify }: SectionProps) {
   };
   const install = async () => {
     if (!release) return; setInstalling(true); setError('');
-    try { await api.install(release.version, confirmation.trim()); notify(`Installed ${release.version}. The app is restarting…`); }
+    try { await api.install(release.version); notify(`Installed ${release.version}. The app is restarting…`); }
     catch (e) { setError(e instanceof Error ? e.message : 'Could not install the update'); setInstalling(false); }
   };
   const when = (iso?: string) => iso ? new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(new Date(iso)) : 'not yet';
@@ -129,8 +129,8 @@ function UpdatesSection({ notify }: SectionProps) {
     {release && <div className="update-found">
       <div className="update-found-head"><Sparkles size={16}/><b>Version {release.version} is available</b><small>{release.requestId ? `built for ${release.requestId}` : release.by === 'GitHub' ? 'found on GitHub' : ''}</small></div>
       <p>{release.summary}</p>
-      <label>Type UPDATE to install {release.version}. The app restarts in about a minute and this page reloads by itself.<input value={confirmation} onChange={(e) => setConfirmation(e.target.value)} disabled={installing}/></label>
-      <div className="section-actions"><button type="button" className="send" disabled={installing || confirmation.trim() !== 'UPDATE'} onClick={() => void install()}><Check size={16}/>{installing ? 'Installing…' : `Install ${release.version}`}</button></div>
+      <p className="section-intro">Installing restarts the app in about a minute; this page reloads by itself.</p>
+      <div className="section-actions"><button type="button" className="send" disabled={installing} onClick={() => void install()}><Check size={16}/>{installing ? 'Installing…' : `Install ${release.version}`}</button></div>
     </div>}
     {error && <p className="form-error"><CircleAlert size={15}/>{error}</p>}
   </div>;

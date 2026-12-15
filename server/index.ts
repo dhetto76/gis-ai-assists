@@ -85,15 +85,15 @@ async function checkForUpdates() {
 app.post('/api/update/check', asyncRoute(async (_req, res) => res.json(await checkForUpdates())));
 /**
  * What the AI host is doing, from its relay signals: idle (sent after every round, so also a heartbeat), answering or
- * building. Without the relay nothing is known. A host silent for longer than three rounds counts as offline.
+ * building. Without the relay nothing is known. An idle host silent for longer than three checks counts as offline.
  */
 let hostSignal: { signal: HostSignal; at: string; detail?: SignalDetail } | undefined;
 function hostStatus() {
   if (!config.relay.enabled) return { state: 'unknown' as const };
   if (!hostSignal) return { state: 'unknown' as const };
   const state = ({ 'host-idle': 'idle', 'host-answering': 'answering', 'host-building': 'building' } as const)[hostSignal.signal];
-  // A development round can take up to its time limit; any other state should be refreshed within a few rounds.
-  const quiet = Date.now() - Date.parse(hostSignal.at) > (state === 'building' ? config.develop.timeout + 15 * 60_000 : Math.max(3 * config.syncInterval, 10 * 60_000));
+  // The host sends nothing during a round or a build, and either can take up to its time limit; an idle host signals after every check.
+  const quiet = Date.now() - Date.parse(hostSignal.at) > (state === 'building' ? config.develop.timeout + 15 * 60_000 : state === 'answering' ? config.host.timeout + 5 * 60_000 : Math.max(3 * config.syncInterval, 10 * 60_000));
   return { state: quiet ? 'offline' as const : state, since: hostSignal.at, ...(quiet ? {} : hostSignal.detail ?? {}) };
 }
 
