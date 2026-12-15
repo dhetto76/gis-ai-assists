@@ -66,7 +66,7 @@ export function deriveState(request: Request, replies: Reply[], records: ActionR
   const lastRecord = records.at(-1); const lastReply = replies.at(-1);
   if (lastRecord?.state === 'running' || lastRecord?.state === 'approved') return { state: 'running', waitingReason: 'Action running on GIS machine' };
   if (lastRecord && ['done', 'failed', 'rejected', 'cancelled'].includes(lastRecord.state) && (!lastReply || lastReply.at < lastRecord.at)) {
-    const reason = lastRecord.state === 'rejected' ? 'Rejection to review' : lastRecord.state === 'cancelled' ? 'Dependent action cancelled' : lastRecord.transient ? 'Transient platform error — retry offered' : 'Run result to read';
+    const reason = lastRecord.state === 'rejected' ? 'Rejection to review' : lastRecord.state === 'cancelled' ? 'Dependent action cancelled' : lastRecord.connectionProblem ? 'Connection to fix in Settings' : lastRecord.transient ? 'Transient platform error — retry offered' : 'Run result to read';
     return { state: lastRecord.transient ? 'waiting-user' : 'waiting-ai', waitingReason: reason };
   }
   if (lastReply?.via === 'person') return { state: 'waiting-ai', waitingReason: 'Follow-up to answer' };

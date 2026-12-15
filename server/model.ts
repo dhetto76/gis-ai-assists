@@ -125,6 +125,8 @@ export const ActionRecordSchema = z.object({
   /** Features loaded per entity for this run. */
   loadedCounts: z.record(z.string(), z.number().int().nonnegative()).optional(),
   transient: z.boolean().optional(),
+  /** The connection could not be opened or has no such version: a person fixes it in Settings and retries (also marked transient, so older versions offer the retry). */
+  connectionProblem: z.boolean().optional(),
   result: z.record(z.string(), z.unknown()).optional(),
   by: z.string(), at: z.string().datetime(), machine: z.string(), toolVersion: z.string(),
 });

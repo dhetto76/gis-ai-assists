@@ -33,6 +33,48 @@ class Stop(Exception):
         self.kind, self.extra = kind, extra
 
 
+def pick_version(wanted, versions):
+    """The real name of `wanted` among the geodatabase's versions, or None. Ignores case; a bare "Default" means the
+    one DEFAULT version, whatever its owner (dbo.DEFAULT, sde.DEFAULT). Any other name must be given in full."""
+    wanted = wanted.strip().lower()
+    for name in versions:
+        if name.lower() == wanted:
+            return name
+    if wanted == "default":
+        owned = [v for v in versions if v.lower().endswith(".default")]
+        if len(owned) == 1:
+            return owned[0]
+    return None
+
+
+def check_connection(arcpy, workspace, version):
+    """Opens the connection before anything else uses it. Returns (version to use, all versions); raises Stop("connection")
+    when it cannot be opened or has no such version: that is fixed in the app's settings, not by another action."""
+    if not os.path.exists(workspace):
+        raise Stop("connection", f"The connection {workspace} cannot be opened: the file was not found. Check the path, and that its drive is connected.")
+    if not workspace.lower().rstrip("\\/").endswith(".sde"):
+        if not arcpy.Exists(workspace):
+            raise Stop("connection", f"{workspace} cannot be opened as a geodatabase.")
+        return version, []
+    try:
+        versions = [v.name for v in arcpy.da.ListVersions(workspace)]
+    except Exception as error:
+        detail = " ".join(str(error).split()) or type(error).__name__
+        if "license" in detail.lower():  # a known platform error, not the connection
+            raise
+        # ArcGIS often gives only the file's path as the error, which says nothing: name what to check instead.
+        if os.path.basename(workspace).lower() in detail.lower() and len(detail) <= len(workspace) + 10:
+            detail = "ArcGIS Pro could not connect with it"
+        raise Stop("connection", f"The connection {workspace} cannot be opened: {detail[:400].rstrip('.')}. Check in ArcGIS Pro that it connects: "
+                                 f"server and database name, the saved user name and password, and the network or VPN.")
+    if not versions:  # nothing to check the name against
+        return version, versions
+    found = pick_version(version, versions)
+    if not found:
+        raise Stop("connection", f"The version {version} does not exist on {workspace}. Versions there: {', '.join(versions[:30])}.", data={"versions": versions})
+    return found, versions
+
+
 def jsonable(value):
     if isinstance(value, (datetime.datetime, datetime.date, datetime.time)):
         return value.isoformat()
@@ -49,7 +91,7 @@ class Gis:
         arcpy.env.overwriteOutput = True
         self.req = req
         self.workspace = req["workspace"]
-        self.version = req["version"]
+        self.version, self.versions = check_connection(arcpy, self.workspace, req["version"])
         self.paths = req["paths"]
         self.run_dir = req["runDir"]
         self.enterprise = self.workspace.lower().rstrip("\\/").endswith(".sde")
@@ -321,6 +363,11 @@ def main(request_path, response_path):
         req = json.load(f)
     try:
         gis = Gis(req)
+        if req["tool"] == "connection.check":  # Settings > Default connection > Test; opens it and reads nothing else
+            gis_check = {"version": gis.version, "versions": gis.versions}
+            with open(response_path, "w", encoding="utf-8") as f:
+                json.dump({"ok": True, "data": gis_check}, f)
+            return
         handler = {"gis.query": gis.query, "gis.update": gis.update, "gis.calculate": gis.calculate, "gis.delete": gis.delete,
                    "gis.append": gis.append, "gis.script": gis.script}.get(req["tool"])
         if not handler:

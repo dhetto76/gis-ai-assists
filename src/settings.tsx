@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Check, CircleAlert, Database, FolderOpen, HardDrive, RefreshCw, Settings as SettingsIcon, ShieldCheck, Sparkles, X, Zap } from 'lucide-react';
 import { api } from './api';
-import type { AllowedFolders, AutoApprove, DefaultConnection, Health, Release } from './types';
+import type { AllowedFolders, AutoApprove, ConnectionCheck, DefaultConnection, Health, Release } from './types';
 
 /**
  * Settings for THIS machine, in one window opened from the machine name at the bottom of the sidebar (or from a
@@ -70,23 +70,34 @@ const isGdb = (path: string) => /\.gdb["\\/]*$/i.test(path.trim());
 function DefaultConnectionSection({ notify }: SectionProps) {
   const [data, setData] = useState<DefaultConnection>(); const [workspace, setWorkspace] = useState(''); const [version, setVersion] = useState('');
   const [busy, setBusy] = useState(false); const [error, setError] = useState('');
-  const load = (d: DefaultConnection) => { setData(d); setWorkspace(d.connection?.workspace ?? ''); setVersion(d.connection && !isGdb(d.connection.workspace) ? d.connection.version : ''); };
+  const [testing, setTesting] = useState(false); const [check, setCheck] = useState<ConnectionCheck>();
+  const load = (d: DefaultConnection) => { setData(d); setCheck(d.check); setWorkspace(d.connection?.workspace ?? ''); setVersion(d.connection && !isGdb(d.connection.workspace) ? d.connection.version : ''); };
   useEffect(() => { api.defaultConnection().then(load).catch((e) => setError(e instanceof Error ? e.message : 'Could not load the default connection')); }, []);
-  const gdb = isGdb(workspace); const saved = data?.connection; const readOnly = !data?.canEdit || busy;
+  const gdb = isGdb(workspace); const saved = data?.connection; const readOnly = !data?.canEdit || busy || testing;
   const changed = workspace.trim() !== (saved?.workspace ?? '') || (!gdb && version.trim() !== (saved?.version ?? ''));
-  const run = async (work: () => Promise<DefaultConnection>, done: string) => { setBusy(true); setError(''); try { load(await work()); notify(done); } catch (e) { setError(e instanceof Error ? e.message : 'Could not save the default connection'); } finally { setBusy(false); } };
+  /** Opens the connection with ArcGIS Pro: says why it fails, and lists the versions it has. */
+  const test = async (ws = workspace, ver = version) => {
+    setTesting(true); setError(''); setCheck(undefined);
+    try { setCheck(await api.testConnection(ws, ver)); } catch (e) { setError(e instanceof Error ? e.message : 'Could not test the connection'); } finally { setTesting(false); }
+  };
+  const save = () => run(() => api.setDefaultConnection(workspace, version), 'Default connection saved', () => test());
+  const run = async (work: () => Promise<DefaultConnection>, done: string, then?: () => Promise<void>) => { setBusy(true); setError(''); try { load(await work()); notify(done); void then?.(); } catch (e) { setError(e instanceof Error ? e.message : 'Could not save the default connection'); } finally { setBusy(false); } };
   return <div className="connection-section">
     <h3>Default connection</h3>
     <p className="section-intro">The geodatabase GIS actions use when the request does not name one. It is filled in for you when you approve, and auto-approved actions use it without asking.</p>
     {data && !data.canEdit && <p className="form-warn"><CircleAlert size={13}/> View only. Change it in the app on {data.machine} itself (localhost).</p>}
-    <label>Connection file or geodatabase <span>full path to a .sde or .gdb</span><input value={workspace} disabled={readOnly} onChange={(e) => setWorkspace(e.target.value)} placeholder="S:\GIS\Connections\water.sde"/></label>
-    <label>Version {gdb && <span>not needed for a file geodatabase</span>}<input value={gdb ? '' : version} disabled={readOnly || gdb} onChange={(e) => setVersion(e.target.value)} placeholder={gdb ? '' : 'e.g. DIDIT.QC or Default'}/></label>
+    <label>Connection file or geodatabase <span>full path to a .sde or .gdb</span><input value={workspace} disabled={readOnly} onChange={(e) => { setWorkspace(e.target.value); setCheck(undefined); }} placeholder="S:\GIS\Connections\water.sde"/></label>
+    <label>Version {gdb && <span>not needed for a file geodatabase</span>}<input value={gdb ? '' : version} disabled={readOnly || gdb} onChange={(e) => { setVersion(e.target.value); setCheck((c) => c && { ...c, ok: true, message: '' }); }} placeholder={gdb ? '' : 'e.g. DIDIT.QC or Default'}/></label>
+    {!gdb && !!check?.versions.length && <div className="drive-picks"><small>Versions on this connection</small>{check.versions.map((v) => <button key={v} type="button" disabled={readOnly} className={v.toLowerCase() === version.trim().toLowerCase() ? 'picked' : ''} onClick={() => { setVersion(v); setCheck({ ...check, ok: true, message: '' }); }}>{v}</button>)}</div>}
+    {testing && <p className="field-note">Opening the connection with ArcGIS Pro. This can take up to a minute…</p>}
+    {!testing && check?.message && (check.ok ? <p className="up-to-date"><Check size={15}/> {check.message}</p> : <p className="form-error"><CircleAlert size={15}/>{check.message}</p>)}
     {!gdb && /(^|\.)default$/i.test(version.trim()) && <p className="field-note">Reads work on Default. Edits to Default stay blocked, so choose a named version when you approve an edit.</p>}
     {saved && !data.allowed && <p className="form-warn"><CircleAlert size={13}/> This connection is outside the allowed folders, so actions on it are refused. Add its folder under Allowed folders.</p>}
     {error && <p className="form-error"><CircleAlert size={15}/>{error}</p>}
     {data?.canEdit && <div className="section-actions">
       {saved && <button type="button" className="cancel" disabled={busy} onClick={() => void run(api.clearDefaultConnection, 'Default connection cleared')}>Clear</button>}
-      <button type="button" className="send" disabled={busy || !changed || !workspace.trim() || (!gdb && !version.trim())} onClick={() => void run(() => api.setDefaultConnection(workspace, version), 'Default connection saved')}><Check size={17}/>{busy ? 'Saving…' : 'Save'}</button></div>}
+      <button type="button" className="cancel" disabled={readOnly || !workspace.trim() || (!gdb && !version.trim())} onClick={() => void test()}>{testing ? 'Testing…' : 'Test connection'}</button>
+      <button type="button" className="send" disabled={readOnly || !changed || !workspace.trim() || (!gdb && !version.trim())} onClick={() => void save()}><Check size={17}/>{busy ? 'Saving…' : 'Save'}</button></div>}
   </div>;
 }
 

@@ -1,4 +1,4 @@
-import type { AllowedFolders, AutoApprove, DefaultConnection, Health, Pack, Request, UpdateCheck } from './types';
+import type { AllowedFolders, AutoApprove, ConnectionCheck, DefaultConnection, Health, Pack, Request, UpdateCheck } from './types';
 const json = async <T,>(url: string, init?: RequestInit): Promise<T> => { const response = await fetch(url, { ...init, headers: { 'Content-Type': 'application/json', ...init?.headers } }); const body = await response.json(); if (!response.ok) throw new Error(body.error || body.note || 'Request failed'); return body; };
 export const api = {
   requests: () => json<Request[]>('/api/requests'), packs: () => json<Pack[]>('/api/packs'), health: () => json<Health>('/api/health'),
@@ -15,6 +15,7 @@ export const api = {
   removeFolder: (path: string) => json<AllowedFolders>('/api/allowed-folders/remove', { method: 'POST', body: JSON.stringify({ path }) }),
   defaultConnection: () => json<DefaultConnection>('/api/default-connection'),
   setDefaultConnection: (workspace: string, version: string) => json<DefaultConnection>('/api/default-connection', { method: 'POST', body: JSON.stringify({ workspace, version }) }),
+  testConnection: (workspace: string, version: string) => json<ConnectionCheck>('/api/default-connection/test', { method: 'POST', body: JSON.stringify({ workspace, version }) }),
   clearDefaultConnection: () => json<DefaultConnection>('/api/default-connection/clear', { method: 'POST', body: '{}' }),
   autoApprove: () => json<AutoApprove>('/api/auto-approve'),
   setAutoApprove: (enabled: boolean, tools: string[], enterpriseWrites: boolean) => json<AutoApprove>('/api/auto-approve', { method: 'POST', body: JSON.stringify({ enabled, tools, enterpriseWrites }) }),

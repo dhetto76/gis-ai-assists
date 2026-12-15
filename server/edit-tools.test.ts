@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { allowedPath, listFolder, readTextFile, writeTextFile } from './files.js';
-import { ArcpyAdapter, FilesAdapter, PythonAdapter } from './adapter.js';
+import { ArcpyAdapter, ConnectionError, FilesAdapter, PythonAdapter } from './adapter.js';
 import { EmptyScopeError, FILE_GDB_VERSION, needsWorkspace, resolveAutoTarget, validateAction, validateTarget } from './actions.js';
 import { checkRunEvidence } from './evidence.js';
 import { config } from './config.js';
@@ -162,6 +162,17 @@ describe.skipIf(!existsSync(config.arcpy.python))('arcpy edits (ArcGIS Pro)', ()
     expect(r.data).toMatchObject({ exitCode: 0, result: { rows: 3 } });
     await expect(adapter.run(run('gis.script', { purpose: 'fails', script: 'raise SystemExit("boom")', datasets: [] }, 'write'), target())).rejects.toThrow(/boom/);
   }, 180_000);
+  it('tests a connection, and reports one that cannot be opened before running anything', async () => {
+    await expect(adapter.check(target())).resolves.toMatchObject({ version: FILE_GDB_VERSION });
+    const broken = path.join(root, 'broken.sde'); await writeFile(broken, 'not a connection');
+    await expect(adapter.check({ workspace: broken, version: 'Default' })).rejects.toBeInstanceOf(ConnectionError);
+    await expect(adapter.run(run('gis.query', { dataset: 'Pipes' }), { workspace: broken, version: 'Default' })).rejects.toThrow(/cannot be opened/);
+    await expect(adapter.check({ workspace: path.join(root, 'gone.sde'), version: 'Default' })).rejects.toThrow(/file was not found/);
+  }, 400_000);
+  it('finds a version by name, and "Default" whatever its owner', () => {
+    const code = 'import sys; sys.path.insert(0, sys.argv[1]); from sidecar import pick_version as p; v = ["dbo.DEFAULT", "DPCGIS.EDITOR"]; print(p("Default", v), p("dpcgis.editor", v), p("EDITOR", v), p("default", v + ["sde.DEFAULT"]))';
+    expect(execFileSync(config.arcpy.python, ['-B', '-c', code, path.resolve('server/arcpy')], { encoding: 'utf8' }).trim()).toBe('dbo.DEFAULT DPCGIS.EDITOR None None');
+  });
   it('refuses a workspace outside the allowed folders', async () => {
     await expect(new ArcpyAdapter(config.arcpy.python, [path.join(root, 'elsewhere')]).run(run('gis.query', { dataset: 'Pipes' }), target())).rejects.toThrow(/outside/);
   });

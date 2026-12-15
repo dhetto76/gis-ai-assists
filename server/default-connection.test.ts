@@ -6,7 +6,10 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { resolveAutoTarget } from './actions.js';
 import { DefaultConnection, parseConnection, withDefaultConnection } from './default-connection.js';
-import { startTarget } from '../src/approve-target.js';
+import { retryFrom, startTarget } from '../src/approve-target.js';
+import { ConnectionStatus } from './connection-status.js';
+import { deriveState } from './store.js';
+import { startBlocker } from './actions.js';
 import type { ActionRecord } from './model.js';
 
 const dir = mkdtempSync(path.join(tmpdir(), 'gis-ai-conn-'));
@@ -54,6 +57,21 @@ describe('default connection', () => {
     expect(withDefaultConnection({ category: 'gis' }, fallback)).toMatchObject(fallback);
     expect(withDefaultConnection({ category: 'general' }, fallback)).toEqual({ category: 'general' });
     expect(withDefaultConnection({ category: 'gis', workspace: 'D:\\b.gdb' }, fallback)).not.toHaveProperty('version');
+  });
+  it('a connection problem waits for the person, not the AI, and can be retried on the fixed default', () => {
+    const failed = { ...approved(fallback.workspace, 'Wrong', req), state: 'failed', transient: true, connectionProblem: true } as ActionRecord;
+    expect(deriveState({ state: 'waiting-ai' } as never, [], [failed])).toEqual({ state: 'waiting-user', waitingReason: 'Connection to fix in Settings' });
+    expect(startBlocker({ aid: 'A1' } as never, [failed])).toBeUndefined();
+    expect(retryFrom(failed, '', fallback)).toEqual(fallback);
+    expect(retryFrom(failed, 'S:/c/water.sde', fallback)).toEqual(fallback);
+    expect(retryFrom(failed, 'S:\\c\\other.sde', fallback)).toBe(failed);
+    expect(retryFrom({ ...failed, connectionProblem: undefined }, '', fallback)).toMatchObject({ version: 'Wrong' });
+  });
+  it('remembers whether a connection opened, per workspace and version', () => {
+    const status = new ConnectionStatus(); status.bad(fallback, 'cannot be opened', ['dbo.DEFAULT']);
+    expect(status.get({ workspace: 's:/C/water.sde', version: 'default' })).toMatchObject({ ok: false, versions: ['dbo.DEFAULT'] });
+    expect(status.get({ ...fallback, version: 'dbo.DEFAULT' })).toBeUndefined();
+    status.good(fallback); expect(status.get(fallback)?.ok).toBe(true);
   });
   it('fills in the approval form, never pairing a workspace with another one\'s version', () => {
     expect(startTarget({ records: [], fallback })).toEqual(fallback);

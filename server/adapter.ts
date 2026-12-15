@@ -17,6 +17,9 @@ export type RunResult = { runTag: string; runDir: string; outputs: string[]; las
 /** A run that failed after producing something the AI should see (for example a script's output). */
 export class RunError extends Error { constructor(message: string, public data?: unknown) { super(message); this.name = 'RunError'; } }
 
+/** The workspace or version itself is wrong or unreachable: nothing ran, and a person fixes it in Settings, not the AI. */
+export class ConnectionError extends RunError { constructor(message: string, public versions: string[] = []) { super(message); this.name = 'ConnectionError'; } }
+
 /**
  * GIS platform boundary. Implementations must:
  * - open `target.workspace` at `target.version` explicitly (never the machine default),
@@ -127,6 +130,14 @@ export class PythonAdapter {
 }
 const datasetParams: Record<string, string[]> = { 'gis.query': ['dataset'], 'gis.update': ['dataset'], 'gis.calculate': ['dataset'], 'gis.delete': ['dataset'], 'gis.append': ['source', 'target'] };
 
+type SidecarResponse = { ok: boolean; loadedCounts?: Record<string, number>; data?: unknown; lastLogLine?: string; error?: { kind: string; message: string; trace?: string } };
+function sidecarError(response: SidecarResponse): Error {
+  const loadedCounts = response.loadedCounts ?? {}; const message = response.error?.message || 'The GIS action failed.';
+  if (response.error?.kind === 'connection') return new ConnectionError(message, (response.data as { versions?: string[] } | null)?.versions);
+  if (response.error?.kind === 'empty-scope') return new EmptyScopeError(Object.keys(loadedCounts).filter((k) => !loadedCounts[k]), loadedCounts);
+  return new RunError(message, response.data ?? (response.error?.trace ? { trace: response.error.trace } : undefined));
+}
+
 /** gis.* tools: run by server/arcpy/sidecar.py with ArcGIS Pro's Python. */
 export class ArcpyAdapter {
   constructor(private python = config.arcpy.python, private fixedRoots?: string[], private timeout = config.arcpy.timeout) {}
@@ -139,33 +150,44 @@ export class ArcpyAdapter {
     for (const name of names) out[name] = await allowedPath(path.isAbsolute(name) ? name : path.join(workspace, name), this.roots, { credentials: true });
     return out;
   }
-  async run(action: Action & { type: 'run' }, target: ExecTarget, scopeTag?: string): Promise<RunResult> {
+  /** Opens a workspace and looks up the version, nothing else. Throws ConnectionError when either is wrong. */
+  async check(target: ExecTarget): Promise<{ version: string; versions: string[] }> {
     const workspace = await allowedPath(target.workspace, this.roots, { credentials: true });
-    const paths = await this.paths(action, workspace);
     const { runTag, runDir } = await newRun();
-    const requestFile = path.join(runDir, '..', `${runTag}.request.json`); const responseFile = path.join(runDir, '..', `${runTag}.response.json`);
     try {
-      await writeFile(requestFile, JSON.stringify({ tool: action.tool, parameters: action.parameters, workspace, version: target.version, paths, runDir }));
+      const response = await this.sidecar(runTag, { tool: 'connection.check', parameters: {}, workspace, version: target.version, paths: {}, runDir }, Math.min(this.timeout, 180_000));
+      if (!response.ok) throw sidecarError(response);
+      return response.data as { version: string; versions: string[] };
+    } finally { await dropIfEmpty(runDir); }
+  }
+  /** Runs sidecar.py on one request and returns its response. */
+  private async sidecar(runTag: string, request: Record<string, unknown>, timeout = this.timeout): Promise<SidecarResponse> {
+    const requestFile = path.join(config.runsDir, `${runTag}.request.json`); const responseFile = path.join(config.runsDir, `${runTag}.response.json`);
+    try {
+      await writeFile(requestFile, JSON.stringify(request));
       const outcome = await new Promise<{ code: number | null; output: string; timedOut: boolean }>((resolve, reject) => {
         const child = spawn(this.python, [sidecar, requestFile, responseFile], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }); let output = ''; let timedOut = false;
-        const timer = setTimeout(() => { timedOut = true; killTree(child); }, this.timeout);
+        const timer = setTimeout(() => { timedOut = true; killTree(child); }, timeout);
         child.stdout.on('data', (c) => { output = (output + c).slice(-8000); }); child.stderr.on('data', (c) => { output = (output + c).slice(-8000); });
         child.on('error', (e) => { clearTimeout(timer); reject(new Error(`Could not start ArcGIS Pro's Python at ${this.python} (set GIS_AI_ARCPY_PYTHON in .env): ${e.message}`)); });
         child.on('close', (code) => { clearTimeout(timer); resolve({ code, output, timedOut }); });
       });
-      if (outcome.timedOut) throw new Error(`The GIS action was stopped at the ${Math.round(this.timeout / 60000)} minute limit.`);
-      const response = JSON.parse(await readFile(responseFile, 'utf8').catch(() => { throw new Error(`ArcGIS Pro's Python exited with code ${outcome.code} without a result: ${outcome.output.trim().split(/\r?\n/).at(-1) || 'no output'}`); })) as
-        { ok: boolean; loadedCounts?: Record<string, number>; data?: unknown; lastLogLine?: string; error?: { kind: string; message: string; trace?: string } };
+      if (outcome.timedOut) throw new Error(`${request.tool === 'connection.check' ? 'The connection test' : 'The GIS action'} was stopped at the ${Math.round(timeout / 60000)} minute limit.`);
+      return JSON.parse(await readFile(responseFile, 'utf8').catch(() => { throw new Error(`ArcGIS Pro's Python exited with code ${outcome.code} without a result: ${outcome.output.trim().split(/\r?\n/).at(-1) || 'no output'}`); })) as SidecarResponse;
+    } finally { await rm(requestFile, { force: true }); await rm(responseFile, { force: true }); }
+  }
+  async run(action: Action & { type: 'run' }, target: ExecTarget, scopeTag?: string): Promise<RunResult> {
+    const workspace = await allowedPath(target.workspace, this.roots, { credentials: true });
+    const paths = await this.paths(action, workspace);
+    const { runTag, runDir } = await newRun();
+    try {
+      const response = await this.sidecar(runTag, { tool: action.tool, parameters: action.parameters, workspace, version: target.version, paths, runDir });
       const loadedCounts = response.loadedCounts ?? {};
-      if (!response.ok) {
-        if (response.error?.kind === 'empty-scope') throw new EmptyScopeError(Object.keys(loadedCounts).filter((k) => !loadedCounts[k]), loadedCounts);
-        throw new RunError(response.error?.message || 'The GIS action failed.', response.data ?? (response.error?.trace ? { trace: response.error.trace } : undefined));
-      }
+      if (!response.ok) throw sidecarError(response);
       assertScopeLoaded(action, loadedCounts);
       const report = await finishRun(runTag, runDir, target, scopeTag, loadedCounts, response.data);
       return { runTag, runDir, outputs: [report], loadedCounts, producedBy: config.machine, lastLogLine: response.lastLogLine || `${action.tool} completed on ${target.workspace} @ ${target.version}`, data: response.data };
     } catch (error) { await dropIfEmpty(runDir); throw error; }
-    finally { await rm(requestFile, { force: true }); await rm(responseFile, { force: true }); }
   }
 }
 

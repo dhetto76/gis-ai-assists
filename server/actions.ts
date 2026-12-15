@@ -69,7 +69,7 @@ export function dependencyGate(action: Pick<Action, 'aid' | 'dependsOn'>, record
   const dep = latestRecord(records, action.dependsOn);
   if (!dep) return { status: 'wait', reason: `Waits for ${action.dependsOn}, which has not started.` };
   if (dep.state === 'done') return { status: 'ready' };
-  if (dep.state === 'failed' && dep.transient) return { status: 'wait', reason: `Waits for ${action.dependsOn} to be retried (transient platform error).` };
+  if (dep.state === 'failed' && dep.transient) return { status: 'wait', reason: `Waits for ${action.dependsOn} to be retried (${dep.connectionProblem ? 'connection problem' : 'transient platform error'}).` };
   if (dep.state === 'failed' || dep.state === 'rejected' || dep.state === 'cancelled') return { status: 'cancel', reason: `Cancelled because ${action.dependsOn} ${dep.state === 'failed' ? 'failed' : `was ${dep.state}`}.` };
   return { status: 'wait', reason: `Waits for ${action.dependsOn} (${dep.state}).` };
 }

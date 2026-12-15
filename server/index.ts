@@ -8,7 +8,7 @@ import { packs, findPack } from './packs.js';
 import { scrubSecrets } from './security.js';
 import { idleLimit, publish, subscribe, type HostSignal, type SignalDetail } from './relay.js';
 import { actionRecord } from './actions.js';
-import { adapter } from './adapter.js';
+import { adapter, ArcpyAdapter, ConnectionError } from './adapter.js';
 import { autoApproveSweep, cancelDependents, executeAction } from './runner.js';
 import { publishRuns } from './runs.js';
 import { syncData } from './git-sync.js';
@@ -17,7 +17,8 @@ import { readFileSync, unlinkSync } from 'node:fs';
 import { categorize, ReplySchema, RequestSchema, RequestStatusSchema, type Action, type Release } from './model.js';
 import { installRelease, latestTagRelease, restartApp } from './self-update.js';
 import { isEnterpriseWrite, versionAtLeast } from './actions.js';
-import { defaultConnection, withDefaultConnection } from './default-connection.js';
+import { defaultConnection, parseConnection, withDefaultConnection } from './default-connection.js';
+import { connectionStatus } from './connection-status.js';
 import { allowedFolders, isInside, isLocalUi, localDrives } from './allowed-folders.js';
 import { autoApprove } from './auto-approve.js';
 import { checkScreenshots, saveScreenshot, screenshotPath, SCREENSHOT_NAME } from './screenshots.js';
@@ -100,7 +101,9 @@ function hostStatus() {
 
 /** After an update is installed: push the records first, so every machine sees it, then restart on the new code. */
 const restartAfterUpdate = (version: string) => setTimeout(() => void (async () => { if (config.gitSync.enabled) { clearTimeout(syncTimer); await runSync().catch(() => undefined); } await restartApp(`Updated to ${version}.`); })(), 500);
-app.get('/api/health', asyncRoute(async (_req, res) => res.json({ ok: true, release: await availableRelease(), version: config.version, machine: config.machine, user: config.user, relay: config.relay.enabled ? 'connected' : 'fallback', host: hostStatus(), updateCheck: lastCheck, autoApprove: autoApprove.current(),allowedFolders: allowedFolders.effective().length, defaultConnection: defaultConnection.current(), sync: { enabled: config.gitSync.enabled, ...lastSync } })));
+/** Why the default connection does not open, when that is known. */
+const connectionProblem = () => { const c = defaultConnection.current(); const check = c && connectionStatus.get(c); return check && !check.ok ? check.message : undefined; };
+app.get('/api/health', asyncRoute(async (_req, res) => res.json({ ok: true, release: await availableRelease(), version: config.version, machine: config.machine, user: config.user, relay: config.relay.enabled ? 'connected' : 'fallback', host: hostStatus(), updateCheck: lastCheck, autoApprove: autoApprove.current(),allowedFolders: allowedFolders.effective().length, defaultConnection: defaultConnection.current(), connectionProblem: connectionProblem(), sync: { enabled: config.gitSync.enabled, ...lastSync } })));
 
 /** Installs a release from the 'Update available' banner or Settings › Updates, after a person confirms it. */
 app.post('/api/update', asyncRoute(async (req, res) => {
@@ -143,7 +146,20 @@ app.post('/api/auto-approve', asyncRoute(async (req, res) => {
  * own app may change it. `allowed` says whether the allowed folders cover it (if not, actions on it are refused).
  */
 const defaultConnectionView = (req: express.Request) => { const state = defaultConnection.state(); const ws = state.connection?.workspace;
-  return { ...state, allowed: !ws || allowedFolders.effective().some((f) => isInside(ws, f)), canEdit: isLocalUi(req), machine: config.machine }; };
+  return { ...state, allowed: !ws || allowedFolders.effective().some((f) => isInside(ws, f)), canEdit: isLocalUi(req), machine: config.machine, check: state.connection && connectionStatus.get(state.connection) }; };
+/** Opens a connection with ArcGIS Pro and remembers the outcome. An error that says nothing about the connection (no licence, folder not allowed) is thrown. */
+async function testConnection(target: { workspace: string; version: string }) {
+  try {
+    const found = await new ArcpyAdapter().check(target);
+    return connectionStatus.good(target, found.version.toLowerCase() === target.version.toLowerCase() ? `Connection works${found.versions.length ? `, version ${found.version}` : ''}.` : `Connection works. ${target.version} is ${found.version} there.`, found.versions);
+  } catch (error) { if (error instanceof ConnectionError) return connectionStatus.bad(target, error.message, error.versions); throw error; }
+}
+app.post('/api/default-connection/test', asyncRoute(async (req, res) => {
+  if (!localOnly(req, res, 'The default connection')) return;
+  const check = await testConnection(parseConnection({ workspace: req.body.workspace, version: req.body.version }));
+  console.log(`Connection test: ${check.message}`); broadcast('host'); res.json(check);
+  if (check.ok) void autoApproveSweep(emit).catch((e) => console.error('Auto-approve sweep failed', e)); // actions held back by it
+}));
 app.get('/api/default-connection', (req, res) => res.json(defaultConnectionView(req)));
 app.post('/api/default-connection', asyncRoute(async (req, res) => {
   if (!localOnly(req, res, 'The default connection')) return;
@@ -286,4 +302,6 @@ void subscribe((signal, at, detail) => {
 }, new AbortController().signal, { since: `${Math.ceil(config.develop.timeout / 60_000) + 15}m` });
 // GitHub is asked for new versions shortly after start and then every few hours (GIS_AI_UPDATE_CHECK_MS, 0 = only on request).
 if (config.updateCheckInterval > 0) { setTimeout(() => void checkForUpdates(), 30_000); setInterval(() => void checkForUpdates(), config.updateCheckInterval); }
+// The default connection is tested once at start, so a broken one shows in Settings before an action needs it.
+setTimeout(() => { const c = defaultConnection.current(); if (c) void testConnection(c).then((check) => { if (!check.ok) console.warn(`Default connection: ${check.message}`); broadcast('host'); }).catch((e) => console.warn(`Default connection could not be tested: ${e instanceof Error ? e.message : e}`)); }, 5_000);
 app.listen(config.port, () => console.log(`GIS AI Assist ${config.version} listening on http://localhost:${config.port}${autoApprove.current().enabled ? ` (auto-approve: ${autoApprove.current().tools.join(', ')})` : ''}`));

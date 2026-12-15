@@ -2,7 +2,8 @@ import { config } from './config.js';
 import { autoApprove } from './auto-approve.js';
 import { defaultConnection } from './default-connection.js';
 import { actionRecord, dependentsToCancel, EmptyScopeError, FILES_TARGET, isEnterpriseWrite, isTransientError, needsWorkspace, resolveAutoTarget, runName, startBlocker, validateAction, validateTarget } from './actions.js';
-import { adapter, capData, resultForRecord, RunError } from './adapter.js';
+import { adapter, capData, ConnectionError, resultForRecord, RunError } from './adapter.js';
+import { connectionStatus } from './connection-status.js';
 import { publish } from './relay.js';
 import { publishRuns } from './runs.js';
 import { store, type RequestView } from './store.js';
@@ -31,15 +32,18 @@ export async function executeAction(request: RequestView, action: Action, rawTar
     let record: ActionRecord;
     try {
       const result = await adapter.run(action, target, request.scopeTag);
+      if (needsWorkspace(action)) connectionStatus.good(target);
       const name = runName(result.runTag, request.scopeTag);
       record = actionRecord(request.uid, action.aid, 'done', result.lastLogLine, { ...scope, runTag: result.runTag, runDir: result.runDir, runName: name, producedBy: result.producedBy, loadedCounts: result.loadedCounts, result: resultForRecord(result) });
       await store.append('actions', record);
       await publishRuns(store, config.runsDir, config.machine, { [result.runTag]: { requestUid: request.uid, actionAid: action.aid, runName: name } });
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Run failed';
-      const transient = !(error instanceof EmptyScopeError) && isTransientError(message);
-      record = actionRecord(request.uid, action.aid, 'failed', transient ? `Transient platform error (retry offered): ${message}` : message,
-        { ...scope, transient, loadedCounts: error instanceof EmptyScopeError ? error.loadedCounts : undefined, result: error instanceof RunError && error.data !== undefined ? { data: capData(error.data) } : undefined });
+      // A broken connection is this machine's setting, so it goes to the person here, not to the AI for another try.
+      const connectionProblem = error instanceof ConnectionError; if (connectionProblem) connectionStatus.bad(target, message, error.versions);
+      const transient = connectionProblem || (!(error instanceof EmptyScopeError) && isTransientError(message));
+      record = actionRecord(request.uid, action.aid, 'failed', connectionProblem ? `Connection problem, nothing was run: ${message}` : transient ? `Transient platform error (retry offered): ${message}` : message,
+        { ...scope, transient, ...(connectionProblem ? { connectionProblem } : {}), loadedCounts: error instanceof EmptyScopeError ? error.loadedCounts : undefined, result: error instanceof RunError && error.data !== undefined ? { data: capData(error.data) } : undefined });
       await store.append('actions', record);
     }
     await cancelDependents(request.uid);
@@ -79,6 +83,8 @@ export async function autoApproveSweep(notify: () => void, log: (line: string) =
       const resolved = needsWorkspace(action) ? resolveAutoTarget(allRecords, request.uid, config.machine, config.user, request.snapshot, { workspace: action.workspace, version: action.version }, defaultConnection.current()) : { target: FILES_TARGET, source: 'chosen' as const };
       tried.add(key);
       if (!resolved.target) { log(`Auto-approve ${request.id}/${action.aid}: ${resolved.reason}`); continue; }
+      // Known not to open: wait until it is fixed and tested in Settings, instead of failing action after action.
+      if (needsWorkspace(action) && connectionStatus.get(resolved.target)?.ok === false) continue;
       if (!settings.enterpriseWrites && isEnterpriseWrite(action, resolved.target.workspace)) { log(`Auto-approve ${request.id}/${action.aid}: enterprise (.sde) edits are not auto-approved on this machine; waiting for a person.`); continue; }
       log(`Auto-approving ${request.id}/${action.aid}${needsWorkspace(action) ? ` on ${resolved.target.workspace} @ ${resolved.target.version} (${resolved.source})` : ''}.`);
       await executeAction(request, action, resolved.target, { approval: 'auto', workspaceSource: resolved.source }, notify).catch((e) => log(`Auto-approve ${request.id}/${action.aid} failed to start: ${e instanceof Error ? e.message : e}`));
