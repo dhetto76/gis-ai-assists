@@ -35,7 +35,7 @@ The host takes a single-instance lock, performs a catch-up inbox check, listens 
 
 **Cost.** A round stops at `GIS_AI_ROUND_BUDGET_USD` ($8 by default). With `GIS_AI_DAILY_BUDGET_USD` set, no new round starts once the day's rounds have cost that much. Every round is recorded in `data/rounds/` (time, requests, duration, cost, outcome). A request is never paid for twice in the same state. If a round finishes without answering it, or stops at a limit, the request is held until something about it changes (a follow-up, an action result) or the host restarts. A round that fails on an API or network error is tried again at the next checks, at most `GIS_AI_ROUND_RETRIES` (5) times.
 
-**Chat sessions on the host.** `npm run ai-host:status` says whether the host is running and what today's rounds cost. The `/gis-ai-inbox` command checks it first and leaves the inbox to the host when it is running.
+**Chat sessions on the host.** `npm run ai-host:status` says whether the host is running and what today's rounds cost. The `/gis-ai-inbox` command checks it first and leaves the inbox to the host when it is running. `npm run ai-host:stop` stops a host whose window is gone; `start-host.bat` offers this when one is still running.
 
 **Turn the relay on.** Without it, a new message waits for the host's next periodic check (up to `GIS_AI_SYNC_INTERVAL_MS`, 3 minutes), and the app has no way to know what the host is doing. Set the same two values in `.env` on the AI host and on every GIS machine, then restart both:
 
@@ -44,7 +44,7 @@ GIS_AI_RELAY_ENABLED=true
 GIS_AI_RELAY_TOPIC=gis-ai-<long random text, kept private>
 ```
 
-With the relay on, signals carry only these words, never request content: `ai-request` (a message is waiting), `ai-reply` (replies were pushed; apps pull at once), and `host-idle` / `host-answering` / `host-building` (what the host is doing; `host-idle` after every round doubles as a heartbeat). Waiting requests and the sidebar show the host as *answering now*, *building a new version*, *online*, or *offline* when an idle host has been silent for three checks. A request the host is answering, or building a version for, shows as **Running** until the host is done with it.
+With the relay on, signals carry only these words, never request content: `ai-request` (a message is waiting), `ai-reply` (replies were pushed; apps pull at once), and `host-idle` / `host-answering` / `host-building` (what the host is doing; `host-idle` after work, then about every 9 minutes as a heartbeat, to stay within the free ntfy.sh limit of 250 messages a day). Waiting requests and the sidebar show the host as *answering now*, *building a new version*, *online*, or *offline* when an idle host has been silent for three checks. A request the host is answering, or building a version for, shows as **Running** until the host is done with it.
 
 **`data/` syncs both ways through Git, with no manual commands.** `data/` must be its own repository with an upstream branch.
 

@@ -20,6 +20,14 @@ export function signalMessage(signal: Signal, detail?: SignalDetail) {
   return ids.length || version ? [signal, ids.join(','), version].join('|').replace(/\|+$/, '') : signal;
 }
 
+/** How long the apps wait for an idle host's next signal before they show it as offline. */
+export const idleLimit = (syncInterval: number) => Math.max(3 * syncInterval, 10 * 60_000);
+/**
+ * Is an idle heartbeat needed at this check? Only when the next check would come too late. The free ntfy.sh relay takes
+ * 250 messages a day per address, and one at every 3-minute check (480 a day) used that up, so replies were refused (429).
+ */
+export const heartbeatDue = (lastSent: number, now: number, syncInterval: number) => now + syncInterval - lastSent >= idleLimit(syncInterval) - 30_000;
+
 async function post(body: string) {
   const response = await fetch(`${config.relay.server.replace(/\/$/, '')}/${encodeURIComponent(config.relay.topic)}`, { method: 'POST', body, headers: { 'Content-Type': 'text/plain' }, signal: AbortSignal.timeout(10_000) });
   if (!response.ok) throw new Error(`Relay returned ${response.status}`);

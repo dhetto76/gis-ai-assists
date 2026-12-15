@@ -6,7 +6,7 @@ import { config } from './config.js';
 import { store } from './store.js';
 import { packs, findPack } from './packs.js';
 import { scrubSecrets } from './security.js';
-import { publish, subscribe, type HostSignal, type SignalDetail } from './relay.js';
+import { idleLimit, publish, subscribe, type HostSignal, type SignalDetail } from './relay.js';
 import { actionRecord } from './actions.js';
 import { adapter } from './adapter.js';
 import { autoApproveSweep, cancelDependents, executeAction } from './runner.js';
@@ -93,7 +93,7 @@ function hostStatus() {
   if (!hostSignal) return { state: 'unknown' as const };
   const state = ({ 'host-idle': 'idle', 'host-answering': 'answering', 'host-building': 'building' } as const)[hostSignal.signal];
   // The host sends nothing during a round or a build, and either can take up to its time limit; an idle host signals after every check.
-  const quiet = Date.now() - Date.parse(hostSignal.at) > (state === 'building' ? config.develop.timeout + 15 * 60_000 : state === 'answering' ? config.host.timeout + 5 * 60_000 : Math.max(3 * config.syncInterval, 10 * 60_000));
+  const quiet = Date.now() - Date.parse(hostSignal.at) > (state === 'building' ? config.develop.timeout + 15 * 60_000 : state === 'answering' ? config.host.timeout + 5 * 60_000 : idleLimit(config.syncInterval));
   return { state: quiet ? 'offline' as const : state, since: hostSignal.at, ...(quiet ? {} : hostSignal.detail ?? {}) };
 }
 

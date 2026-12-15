@@ -1,5 +1,6 @@
 import { open, readFile, unlink } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
+import { uptime } from 'node:os';
 import path from 'node:path';
 
 /**
@@ -8,13 +9,16 @@ import path from 'node:path';
  */
 export const alive = (pid: number) => { if (!pid) return false; try { process.kill(pid, 0); return true; } catch (e) { return (e as NodeJS.ErrnoException).code === 'EPERM'; } };
 
+/** A lock written before this machine last started: its process is gone, and Windows may have given the number to another one. */
+export const beforeBoot = (since: string | undefined, now = Date.now(), up = uptime()) => !!since && Date.parse(since) < now - up * 1000 - 60_000;
+
 /** note: a free-form third line the owner wrote, e.g. the app's address. */
 export type Holder = { pid: number; since?: string; note?: string };
 
 /** The running process that holds this lock, if any (the caller itself counts as a holder too). */
 export async function lockHolder(lockPath: string): Promise<Holder | undefined> {
   const [pid, since, note] = (await readFile(lockPath, 'utf8').catch(() => '')).split('\n');
-  return alive(Number(pid)) ? { pid: Number(pid), since, ...(note ? { note } : {}) } : undefined;
+  return alive(Number(pid)) && !beforeBoot(since) ? { pid: Number(pid), since, ...(note ? { note } : {}) } : undefined;
 }
 
 export type Lock = { release: () => Promise<void> };

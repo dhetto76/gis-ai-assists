@@ -22,6 +22,13 @@ call claude
 echo [OK] Claude Code found.
 
 if exist server\.restart del server\.restart
+rem --- A host may still be running without a window: offer to replace it ---------------------------
+call npm run -s ai-host:status >nul 2>&1
+if errorlevel 1 goto :run
+echo [!] The AI Host is already running on this PC, maybe without a window.
+choice /C YN /M "Stop it and start it here (a reply in progress starts over)"
+if errorlevel 2 goto :stopped
+call npm run -s ai-host:stop || goto :fail
 :run
 echo [OK] Starting the AI Host. Keep this window open.
 echo      It checks for new requests every few minutes, or at once when the relay is on.
@@ -30,6 +37,7 @@ rem The host leaves server\.restart when it has pulled new code: start it again 
 if exist server\.restart (del server\.restart & echo [OK] AI Host code updated. Restarting... & goto :run)
 echo.
 echo The AI Host stopped.
+:stopped
 pause
 exit /b 0
 

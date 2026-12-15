@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { config } from './config.js';
 import { clearStaleGitLocks, syncData } from './git-sync.js';
-import { appLockPath, takeLock } from './instance-lock.js';
+import { appLockPath, beforeBoot, takeLock } from './instance-lock.js';
 import { syncProblem } from '../src/sync-status.js';
 
 const temps: string[] = []; const temp = async () => { const d = await mkdtemp(path.join(tmpdir(), 'gis-ai-')); temps.push(d); return d; };
@@ -17,15 +17,24 @@ const old = async (file: string) => { const t = new Date(Date.now() - 10 * 60_00
 describe('single copy of the app per data folder', () => {
   it('refuses a second copy while the first one runs, and takes over a lock its dead owner left', async () => {
     const dir = await temp(); const lockPath = path.join(dir, 'app.pid');
-    await writeFile(lockPath, `${process.ppid}\n2026-12-14T09:00:00Z`); // the parent process is alive: another copy
+    const since = new Date().toISOString(); await writeFile(lockPath, `${process.ppid}\n${since}`); // the parent process is alive: another copy
     const refused = await takeLock(lockPath);
-    expect(refused).toMatchObject({ holder: { pid: process.ppid, since: '2026-12-14T09:00:00Z' } });
+    expect(refused).toMatchObject({ holder: { pid: process.ppid, since } });
     await writeFile(lockPath, '999999\n2026-12-14T08:00:00Z'); // no such process: a copy that was killed
     const taken = await takeLock(lockPath);
     if (!('lock' in taken)) throw new Error('lock not taken');
     expect(taken.tookStale).toBe(true);
     expect((await readFile(lockPath, 'utf8')).split('\n')[0]).toBe(String(process.pid));
     await taken.lock.release(); expect(existsSync(lockPath)).toBe(false);
+  });
+
+  it('takes over a lock from before the last restart, even when its process number is in use again', async () => {
+    const now = Date.parse('2026-12-15T05:00:00Z');
+    expect(beforeBoot('2026-12-14T12:33:15Z', now, 3600)).toBe(true);
+    expect(beforeBoot('2026-12-15T04:14:17Z', now, 3600)).toBe(false);
+    expect(beforeBoot(undefined, now, 3600)).toBe(false);
+    const lockPath = path.join(await temp(), 'app.pid'); await writeFile(lockPath, `${process.ppid}\n2000-01-01T00:00:00Z`);
+    expect(await takeLock(lockPath)).toMatchObject({ tookStale: true });
   });
 
   it('keeps the lock inside the data folder\'s .git, where it is never synced', async () => {

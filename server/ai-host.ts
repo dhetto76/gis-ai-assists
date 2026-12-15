@@ -1,11 +1,11 @@
 import { mkdir, appendFile, writeFile } from 'node:fs/promises';
 import { lockHolder as holderOf, takeLock } from './instance-lock.js';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { config } from './config.js';
 import { store } from './store.js';
-import { subscribe, publish } from './relay.js';
+import { heartbeatDue, subscribe, publish } from './relay.js';
 import { syncData } from './git-sync.js';
 import { resolveHostCommand, killTree } from './host-command.js';
 import { pullOwnCode, restartApp } from './self-update.js';
@@ -33,6 +33,21 @@ if (process.argv.includes('--status')) {
   process.exit(holder ? 0 : 3);
 }
 
+/** `npm run ai-host:stop`: stops the AI host on this machine, also one whose window is gone. start-host.bat offers it. */
+if (process.argv.includes('--stop')) {
+  const holder = await lockHolder();
+  if (!holder) { console.log(`AI Host not running on ${config.machine}.`); process.exit(0); }
+  if (process.platform === 'win32') {
+    // The number in the lock may belong to another program by now: stop it only if it really is the AI host.
+    const command = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `(Get-CimInstance Win32_Process -Filter 'ProcessId=${holder.pid}').CommandLine`], { encoding: 'utf8', windowsHide: true });
+    if (!/server[\\/]ai-host\.ts/.test(command)) { console.error(`Process ${holder.pid} is not the AI Host; nothing was stopped. Delete ${lockPath} and start the host again.`); process.exit(1); }
+    execFileSync('taskkill', ['/pid', String(holder.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+  } else process.kill(holder.pid, 'SIGTERM');
+  for (let i = 0; i < 20 && await lockHolder(); i++) await new Promise((r) => setTimeout(r, 250));
+  if (await lockHolder()) { console.error(`Could not stop the AI Host (process ${holder.pid}).`); process.exit(1); }
+  console.log(`Stopped the AI Host (process ${holder.pid}).`); process.exit(0);
+}
+
 await mkdir(rawDir, { recursive: true });
 // A lock left behind by a host that was killed (e.g. Ctrl+C on Windows skips the cleanup) is taken over.
 const taken = await takeLock(lockPath);
@@ -50,6 +65,17 @@ const log = async (text: string, indent = 0) => {
   const out = lines.map((l, i) => `${i ? ' '.repeat(lead.length) : lead}${pad}${l}`).join('\n') + '\n';
   process.stdout.write(out); await appendFile(dayLog(), out);
 };
+/** The AI command of the round in progress, stopped together with the host. */
+let working: ChildProcess | undefined;
+let idleSentAt = 0, relayTrouble = '';
+/** Tells the apps the host is idle: after work, and otherwise only as often as they need to keep showing it online. */
+async function heartbeat() {
+  if (!config.relay.enabled || !heartbeatDue(idleSentAt, Date.now(), config.syncInterval)) return;
+  const sent = await publish('host-idle'); const trouble = sent.delivered ? '' : sent.reason ?? 'unknown';
+  if (sent.delivered) idleSentAt = Date.now();
+  if (trouble && trouble !== relayTrouble) await log(`!! The relay refused the "online" signal (${trouble}): the apps may show this host as offline, but requests are still answered.${trouble.includes('429') ? ' 429 means its free daily message limit is used up.' : ''}`);
+  relayTrouble = trouble;
+}
 let running = false, pending = false, dailyNoticeFor = '', lastIdleNotice = '', syncOffSaid = false;
 const every = () => config.syncInterval >= 60_000 ? `${Math.round(config.syncInterval / 60000)} min` : `${Math.round(config.syncInterval / 1000)} s`;
 const gate = new RoundGate(config.host.retries);
@@ -108,9 +134,10 @@ async function round(trigger: string) {
     }
 
     const stamp = new Date().toISOString().replace(/[:.]/g, '-'); const rawPath = path.join(rawDir, `${stamp}.jsonl`); const started = Date.now(); const start = new Date().toISOString();
-    await log(`The AI is working on it on ${config.machine} (step by step below). It may not run GIS tools or ask blocking questions.`, 1); void publish('host-answering', { ids: todo.map((r) => r.id) });
+    await log(`The AI is working on it on ${config.machine} (step by step below). It may not run GIS tools or ask blocking questions.`, 1); idleSentAt = 0; void publish('host-answering', { ids: todo.map((r) => r.id) });
     const host = await resolveHostCommand(config.host.command, claudeArgs());
     const child = spawn(host.command, host.args, { cwd: process.cwd(), shell: host.shell, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, GIS_AI_UNATTENDED: '1' } });
+    working = child;
     let raw = '', buffer = '', final: RoundResult | undefined, lastText = '';
     const show = async (line: string) => {
       for (const event of parseStreamLine(line)) {
@@ -125,6 +152,7 @@ async function round(trigger: string) {
     child.stdout.on('data', (chunk) => { raw += chunk; void writeFile(rawPath, raw); const split = splitLines(buffer + chunk); buffer = split.rest; for (const line of split.lines) chain = chain.then(() => show(line)); });
     child.stderr.on('data', (chunk) => { raw += chunk; void writeFile(rawPath, raw); });
     const result = await new Promise<{ code: number | null; timedOut: boolean }>((resolve) => { let timedOut = false; const timer = setTimeout(() => { timedOut = true; killTree(child); }, config.host.timeout); child.on('close', (code) => { clearTimeout(timer); resolve({ code, timedOut }); }); child.on('error', (error) => { clearTimeout(timer); void log(`Could not start the AI command: ${error.message}`, 1); resolve({ code: -1, timedOut: false }); }); });
+    working = undefined;
     if (buffer.trim()) chain = chain.then(() => show(buffer));
     await chain;
 
@@ -156,7 +184,7 @@ async function round(trigger: string) {
     const people = waitingOnPeople(await store.view(), config.version);
     if (people.length) { await log('Waiting for a person on the GIS machines (nothing starts there until then):', 1); for (const w of people) await log(`- ${w}`, 2); }
 
-    if (await developTasksWaiting()) await publish('host-building');
+    if (await developTasksWaiting()) { idleSentAt = 0; await publish('host-building'); }
     const built = await runDevelopTasks(log, { onStart: ({ requestId, version }) => publish('host-building', { ids: [requestId], version }) });
     if (built.length) {
       await log(`Development: ${built.map((o) => o.status === 'released' ? `released ${o.version}` : o.status).join(', ')}.`, 1);
@@ -166,7 +194,7 @@ async function round(trigger: string) {
   finally {
     running = false;
     if (pending) { pending = false; setTimeout(() => void round('Queued signal'), 500); }
-    else void publish('host-idle'); // also the heartbeat: pages show the host as offline when it stops coming
+    else void heartbeat(); // pages show the host as offline when it stops coming
   }
 }
 
@@ -176,8 +204,9 @@ async function record(fields: Omit<RoundRecord, 'uid' | 'host' | 'version'>) {
   await store.append('rounds', entry).catch((e) => log(`(Could not write the round record: ${e instanceof Error ? e.message : e})`, 1));
 }
 
-const abort = new AbortController(); const shutdown = async () => { abort.abort(); await log('AI Host stopped.'); await lock.release(); process.exit(0); };
+const abort = new AbortController(); const shutdown = async () => { abort.abort(); if (working) killTree(working); await log('AI Host stopped.'); await lock.release(); process.exit(0); };
 process.on('SIGINT', () => void shutdown()); process.on('SIGTERM', () => void shutdown());
+process.on('SIGHUP', () => void shutdown()); // Windows: the window was closed
 await log('');
 await log(`===== AI Host started on ${config.machine} (version ${config.version}) =====`);
 await log(`Limits: ${limits()}. Today so far: ${money(await todaysCost())}.`);
