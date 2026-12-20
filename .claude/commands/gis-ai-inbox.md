@@ -45,7 +45,7 @@ Set `targetMachine` to the request's `machine` and `requiresVersion` to the tool
 |---|---|---|
 | `fs.list` | read | `path`, `depth` 1–3 (default 1) |
 | `fs.read` | read | `path`, `maxBytes` ≤ 100000 (default 32000). Text only. |
-| `fs.write` | write | `path`, `content`, `mode`: `create` (default, fails if the file exists) / `overwrite` / `append`. The original is backed up. |
+| `fs.write` | write | `path`, `content`, `mode`: `create` (default, fails if the file exists) / `overwrite` / `append`. The original is backed up. On machines with auto-approve on, writing a script/code file (`.py`, `.js`, `.html`, `.ps1`, `.sql`…) usually runs without a click, while data and other files wait for a person: keep script edits and data/other-file writes in separate actions. |
 
 **Python without GIS data** (`"type": "run"`, no workspace needed, `requiresVersion` `0.3.1`):
 

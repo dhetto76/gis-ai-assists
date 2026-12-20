@@ -136,8 +136,8 @@ const autoApproveView = (req: express.Request) => ({ ...autoApprove.state(), can
 app.get('/api/auto-approve', (req, res) => res.json(autoApproveView(req)));
 app.post('/api/auto-approve', asyncRoute(async (req, res) => {
   if (!localOnly(req, res, 'Auto-approve')) return;
-  const state = await autoApprove.set({ enabled: req.body.enabled, tools: req.body.tools, enterpriseWrites: req.body.enterpriseWrites }, config.user);
-  console.log(`Auto-approve: ${config.user} turned it ${state.enabled ? `on (${state.tools.join(', ') || 'no tools'}${state.enterpriseWrites ? '; enterprise edits included' : ''})` : 'off'}.`);
+  const state = await autoApprove.set({ enabled: req.body.enabled, tools: req.body.tools, enterpriseWrites: req.body.enterpriseWrites, scriptWrites: req.body.scriptWrites }, config.user);
+  console.log(`Auto-approve: ${config.user} turned it ${state.enabled ? `on (${state.tools.join(', ') || 'no tools'}${state.scriptWrites ? '; script files' : ''}${state.enterpriseWrites ? '; enterprise edits included' : ''})` : 'off'}.`);
   broadcast('host'); res.json(autoApproveView(req)); // 'host' makes open pages re-read /api/health (sidebar label)
   if (state.enabled) void autoApproveSweep(emit).catch((e) => console.error('Auto-approve sweep failed', e));
 }));

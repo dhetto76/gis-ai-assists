@@ -11,7 +11,7 @@ export type Tool = { name: string; label: string; pack: string; mode: 'read' | '
 export type Pack = { id: string; name: string; description: string; standingRules: string[]; tools: Tool[] };
 export type Release = { version: string; tag: string; commit: string; summary: string; notes: string; requestId?: string; at: string; by?: string };
 export type UpdateCheck = { current: string; release?: Release; checkedAt?: string; error?: string };
-export type AutoApprove = { enabled: boolean; tools: string[]; enterpriseWrites: boolean; source: 'app' | 'env'; eligible: { name: string; label: string; pack: string; mode: 'read' | 'write' }[]; canEdit: boolean; machine: string; file: string; updatedAt?: string; updatedBy?: string; maxPerRequest?: number };
+export type AutoApprove = { enabled: boolean; tools: string[]; enterpriseWrites: boolean; scriptWrites: boolean;source: 'app' | 'env'; eligible: { name: string; label: string; pack: string; mode: 'read' | 'write' }[]; canEdit: boolean; machine: string; file: string; updatedAt?: string; updatedBy?: string; maxPerRequest?: number };
 /** Settings › Default connection. allowed: false when no allowed folder covers the workspace. */
 /** Whether a connection opened, and the versions it has. */
 export type ConnectionCheck = { ok: boolean; message: string; versions: string[]; at: string };

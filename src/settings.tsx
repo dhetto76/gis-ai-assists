@@ -107,15 +107,15 @@ function DefaultConnectionSection({ notify }: SectionProps) {
  */
 function AutoApproveSection({ notify }: SectionProps) {
   const [data, setData] = useState<AutoApprove>(); const [enabled, setEnabled] = useState(false); const [tools, setTools] = useState<string[]>([]);
-  const [enterprise, setEnterprise] = useState(false);
+  const [enterprise, setEnterprise] = useState(false); const [scripts, setScripts] = useState(true);
   const [busy, setBusy] = useState(false); const [error, setError] = useState('');
-  const load = (d: AutoApprove) => { setData(d); setEnabled(d.enabled); setTools(d.tools); setEnterprise(d.enterpriseWrites); };
+  const load = (d: AutoApprove) => { setData(d); setEnabled(d.enabled); setTools(d.tools); setEnterprise(d.enterpriseWrites); setScripts(d.scriptWrites); };
   useEffect(() => { api.autoApprove().then(load).catch((e) => setError(e instanceof Error ? e.message : 'Could not load auto-approve')); }, []);
-  const changed = !!data && (enabled !== data.enabled || enterprise !== data.enterpriseWrites || tools.length !== data.tools.length || tools.some((t) => !data.tools.includes(t)));
+  const changed = !!data && (enabled !== data.enabled || enterprise !== data.enterpriseWrites || scripts !== data.scriptWrites || tools.length !== data.tools.length || tools.some((t) => !data.tools.includes(t)));
   const toggle = (name: string) => setTools((list) => list.includes(name) ? list.filter((t) => t !== name) : [...list, name]);
   const save = async () => {
     setBusy(true); setError('');
-    try { const d = await api.setAutoApprove(enabled, tools, enterprise); load(d); notify(d.enabled ? `Auto-approve is on for ${d.tools.length} tool${d.tools.length === 1 ? '' : 's'}${d.enterpriseWrites ? ', enterprise edits included' : ''}` : 'Auto-approve is off'); }
+    try { const d = await api.setAutoApprove(enabled, tools, enterprise, scripts); load(d); notify(d.enabled ? `Auto-approve is on for ${d.tools.length} tool${d.tools.length === 1 ? '' : 's'}${d.scriptWrites ? ' and script files' : ''}${d.enterpriseWrites ? ', enterprise edits included' : ''}` : 'Auto-approve is off'); }
     catch (e) { setError(e instanceof Error ? e.message : 'Could not save auto-approve'); } finally { setBusy(false); }
   };
   const readOnly = !data?.canEdit || busy;
@@ -131,9 +131,10 @@ function AutoApproveSection({ notify }: SectionProps) {
     <div className={`tool-picks${enabled ? '' : ' off'}`}>{picks('read')}</div>
     <h4>Writes</h4>
     <p className="section-intro">Ticked writes run without a click too: repairs, file writes and scripts written by the AI. Writes to DEFAULT/production stay blocked, and edits still stop if the row count is not what was expected.</p>
+    <label className="switch-row"><input type="checkbox" checked={scripts} disabled={readOnly || !enabled} onChange={(e) => setScripts(e.target.checked)}/><span className="switch" aria-hidden/><span><b>Create and change script files</b><small>{scripts ? 'The AI may write code files (.py, .js, .html, .ps1, .sql…) without a click. Data and other files (.csv, .json, .md…) still wait for a person, unless Write text file is ticked below. Running a script is py.run or gis.script, approved on its own.' : 'Writing a script file waits for a person, like any other file write.'}</small></span></label>
     <div className={`tool-picks${enabled ? '' : ' off'}`}>{picks('write')}</div>
     <label className="switch-row"><input type="checkbox" checked={enterprise} disabled={readOnly || !enabled} onChange={(e) => setEnterprise(e.target.checked)}/><span className="switch" aria-hidden/><span><b>Include edits to enterprise geodatabases (.sde)</b><small>{enterprise ? 'Ticked GIS writes also edit enterprise data without a click (auto data repair).' : 'Ticked GIS writes run by themselves only on file geodatabases; enterprise edits wait for a person to tick the box.'}</small></span></label>
-    {enabled && tools.length === 0 && <p className="form-warn"><CircleAlert size={13}/> No tools are ticked, so nothing will run by itself.</p>}
+    {enabled && tools.length === 0 && !scripts && <p className="form-warn"><CircleAlert size={13}/> No tools are ticked, so nothing will run by itself.</p>}
     {enabled && enterprise && !writesTicked && <p className="form-warn"><CircleAlert size={13}/> No write tools are ticked, so no enterprise edit will run by itself.</p>}
     {data?.canEdit && <div className="section-actions"><button className="send" disabled={busy || !changed} onClick={() => void save()}><Check size={17}/>{busy ? 'Saving…' : 'Save'}</button></div>}
     {error && <p className="form-error"><CircleAlert size={15}/>{error}</p>}

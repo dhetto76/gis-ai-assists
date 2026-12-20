@@ -18,7 +18,7 @@ export const api = {
   testConnection: (workspace: string, version: string) => json<ConnectionCheck>('/api/default-connection/test', { method: 'POST', body: JSON.stringify({ workspace, version }) }),
   clearDefaultConnection: () => json<DefaultConnection>('/api/default-connection/clear', { method: 'POST', body: '{}' }),
   autoApprove: () => json<AutoApprove>('/api/auto-approve'),
-  setAutoApprove: (enabled: boolean, tools: string[], enterpriseWrites: boolean) => json<AutoApprove>('/api/auto-approve', { method: 'POST', body: JSON.stringify({ enabled, tools, enterpriseWrites }) }),
+  setAutoApprove: (enabled: boolean, tools: string[], enterpriseWrites: boolean, scriptWrites: boolean) => json<AutoApprove>('/api/auto-approve', { method: 'POST', body: JSON.stringify({ enabled, tools, enterpriseWrites, scriptWrites }) }),
   /** Close, reopen, archive or restore a request (see server/index.ts). */
   setStatus: (uid: string, verb: 'close' | 'reopen' | 'archive' | 'restore', note = '') => json<Request>(`/api/requests/${uid}/${verb}`, { method: 'POST', body: JSON.stringify({ note }) }),
   reject: (uid: string, aid: string, reason: string) => json(`/api/requests/${uid}/actions/${aid}/reject`, { method: 'POST', body: JSON.stringify({ reason }) }),
