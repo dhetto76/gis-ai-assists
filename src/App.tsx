@@ -8,7 +8,7 @@ import { AttachButton, MAX_PICTURES, PictureTray, SentPictures, usePictures } fr
 import { retryFrom, startTarget } from './approve-target';
 import { findSimilar } from './similar-requests';
 import { SettingsPanel, type SectionId } from './settings';
-import { rowPill, runningChip, showBackToTop, sourceChip, stateTabs, toggleExpanded, waitingChip } from './request-row';
+import { canChange, rowPill, runningChip, showBackToTop, sourceChip, stateTabs, toggleExpanded, togglePicked, waitingChip, type StatusVerb } from './request-row';
 
 /** What an action card needs to know about the machine this page runs on. */
 type Here = { machine: string; allowedFolders?: number; defaultConnection?: Health['defaultConnection']; openFolders: () => void; openConnection: () => void; host?: Health['host']; sync?: Health['sync'] };
@@ -32,7 +32,8 @@ export function App() {
   /** Rows opened in place (by uid). Kept across refreshes; several may be open at once. */
   const [expanded, setExpanded] = useState<string[]>([]); const [creating, setCreating] = useState(false); const [query, setQuery] = useState(''); const [stateFilter, setStateFilter] = useState('all'); const [machineFilter, setMachineFilter] = useState('all');
   const [loading, setLoading] = useState(true); const [toast, setToast] = useState(''); const [flash, setFlash] = useState<Flash>(); const [draft, setDraft] = useState<Draft>(); const draftUsed = useCallback(() => setDraft(undefined), []); const [settings, setSettings] = useState<SectionId>();
-  const notify = useCallback((m: string) => { setToast(m); setTimeout(() => setToast(''), 2600); }, []);
+  const toastTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const notify = useCallback((m: string) => { clearTimeout(toastTimer.current); setToast(m); toastTimer.current = setTimeout(() => setToast(''), 2600); }, []);
   /** The app version this page was loaded from. When the app comes back on another version (an update), the page reloads. */
   const pageVersion = useRef('');
   const refresh = useCallback(async () => { try { const [r, p, h] = await Promise.all([api.requests(), api.packs(), api.health()]);
@@ -48,6 +49,11 @@ export function App() {
   /** The requests the search box and the machine filter leave. The list and the tab counts both use these, so each count is what its tab shows. */
   const inView = useMemo(() => requests.filter((r) => (machineFilter === 'all' || r.machine === machineFilter) && `${r.id} ${r.question} ${r.pack} ${scopeOf(r) || ''}`.toLowerCase().includes(query.toLowerCase())), [requests, query, machineFilter]);
   const filtered = inView.filter((r) => inTab(r, stateFilter));
+  /** Ticked rows (by uid). Only the ones the list shows count, so a status change never touches a request out of view. */
+  const [picked, setPicked] = useState<string[]>([]); const lastPicked = useRef<string>(undefined);
+  const selection = filtered.filter((r) => picked.includes(r.uid));
+  const pick = (uid: string, range: boolean) => { setPicked(togglePicked(selection.map((r) => r.uid), filtered.map((r) => r.uid), uid, range ? lastPicked.current : undefined)); lastPicked.current = uid; };
+  const pickAll = (on: boolean) => { setPicked(on ? filtered.map((r) => r.uid) : []); lastPicked.current = undefined; };
   const toggle = useCallback((uid: string) => setExpanded((e) => toggleExpanded(e, uid)), []);
   const listRef = useRef<HTMLDivElement>(null); const [atDepth, setAtDepth] = useState(false);
   const notifyCopy = useCallback((id: string) => void copyText(id).then((ok) => notify(ok ? `${id} copied` : `Could not copy ${id}`)), [notify]);
@@ -96,9 +102,11 @@ export function App() {
           <div className="toolbar"><div className="tabs" role="tablist" aria-label="Request state">{stateTabs(inView).map((t) => <button type="button" role="tab" key={t.value} aria-selected={stateFilter === t.value} className={stateFilter === t.value ? 'on' : ''} onClick={() => setStateFilter(t.value)}>{t.label}{t.count > 0 && <span>{t.count}</span>}</button>)}</div>
             <select value={machineFilter} onChange={(e) => setMachineFilter(e.target.value)} title="Machine"><option value="all">All machines</option>{machines.map((m) => <option key={m} value={m}>{m}</option>)}</select></div>
           {machineFilter !== 'all' && <div className="filter-banner"><Filter size={14}/><span><b>Filtered</b> to machine {machineFilter} · showing {filtered.length} of {requests.length} requests</span><button onClick={() => setMachineFilter('all')}>Show all machines</button></div>}
-          <div className="list-head" aria-hidden="true"><span className="col-chevron"/><span className="col-id">Request</span><span className="col-status">Status</span><span>Question</span></div>
-          <div className="request-list" ref={listRef} onScroll={(e) => setAtDepth(showBackToTop(e.currentTarget.scrollTop, e.currentTarget.clientHeight))}>{loading ? <Empty text="Loading requests…"/> : filtered.length === 0 ? <Empty text="No requests match this view."/> : filtered.map((r) => { const open = expanded.includes(r.uid); return <div key={r.uid} id={`row-${r.uid}`} className={`request-item${open ? ' open' : ''}`}>
-            <RequestRow request={r} open={open} pack={packs.find((p) => p.id === r.pack)?.name || r.pack} onToggle={() => toggle(r.uid)} onCopy={() => notifyCopy(r.id)}/>
+          <div className="list-head"><PickBox checked={filtered.length > 0 && selection.length === filtered.length} some={selection.length > 0} disabled={!filtered.length} label="Select all requests in this view" onPick={() => pickAll(selection.length < filtered.length)}/>
+            {selection.length ? <SelectionBar selection={selection} onClear={() => pickAll(false)} onChanged={refresh} notify={notify}/>
+              : <><span className="col-chevron"/><span className="col-id">Request</span><span className="col-status">Status</span><span>Question</span></>}</div>
+          <div className="request-list" ref={listRef} onScroll={(e) => setAtDepth(showBackToTop(e.currentTarget.scrollTop, e.currentTarget.clientHeight))}>{loading ? <Empty text="Loading requests…"/> : filtered.length === 0 ? <Empty text="No requests match this view."/> : filtered.map((r) => { const open = expanded.includes(r.uid); return <div key={r.uid} id={`row-${r.uid}`} className={`request-item${open ? ' open' : ''}${picked.includes(r.uid) ? ' picked' : ''}`}>
+            <RequestRow request={r} open={open} picked={picked.includes(r.uid)} onPick={(range) => pick(r.uid, range)} pack={packs.find((p) => p.id === r.pack)?.name || r.pack} onToggle={() => toggle(r.uid)} onCopy={() => notifyCopy(r.id)}/>
             {open && <div className="row-detail"><RequestDetail request={r} pack={packs.find((p) => p.id === r.pack)} tools={packs.flatMap((p) => p.tools || [])} flash={flash?.requestUid === r.uid ? flash : undefined} draft={draft?.requestUid === r.uid ? draft : undefined} onDraftUsed={draftUsed} onClose={() => toggle(r.uid)} notify={notify} here={{ machine: health.machine, allowedFolders: health.allowedFolders, defaultConnection: health.defaultConnection, openFolders: () => setSettings('folders'), openConnection: () => setSettings('connection'), host: health.host, sync: health.sync }}/></div>}
           </div>; })}</div>
           {atDepth && <button type="button" className="back-to-top" onClick={() => listRef.current?.scrollTo({ top: 0, behavior: 'smooth' })} title="Back to the top of the list" aria-label="Back to top"><ArrowUp size={16}/> Back to top</button>}
@@ -112,12 +120,51 @@ export function App() {
 function Empty({ text }: { text: string }) { return <div className="empty"><Sparkles size={24}/><p>{text}</p></div>; }
 function ScopeTag({ value }: { value?: string }) { return value ? <span className="scope-tag" title="Scope unit">{value}</span> : null; }
 const pillIcon = { answered: CircleCheck, open: Clock3, closed: Lock, archived: Archive } as const;
-/** One line per request: chevron, id (copy), state pill, source / waiting chips, scope and question. Click to open it in place. */
-function RequestRow({ request, open, pack, onToggle, onCopy }: { request: Request; open: boolean; pack: string; onToggle: () => void; onCopy: () => void }) {
+/** The tick box of a row, and of the list head (a dash when only some rows are ticked). `range` is a Shift+click. */
+function PickBox({ checked, some = false, disabled, label, onPick }: { checked: boolean; some?: boolean; disabled?: boolean; label: string; onPick: (range: boolean) => void }) {
+  return <label className="pick" title={label} onClick={(e) => e.stopPropagation()} onMouseDown={(e) => { if (e.shiftKey) e.preventDefault(); }}><input type="checkbox" checked={checked} disabled={disabled} aria-label={label} ref={(el) => { if (el) el.indeterminate = some && !checked; }} onChange={(e) => onPick(!!(e.nativeEvent as MouseEvent).shiftKey)}/></label>;
+}
+
+const bulkVerbs = [
+  { verb: 'close', label: 'Close', done: 'closed', Icon: CircleCheck }, { verb: 'reopen', label: 'Reopen', done: 'reopened', Icon: LockOpen },
+  { verb: 'archive', label: 'Archive', done: 'archived', Icon: Archive }, { verb: 'restore', label: 'Restore', done: 'restored', Icon: ArchiveRestore },
+] as const;
+const count = (n: number) => `${n} request${n === 1 ? '' : 's'}`;
+/** Replaces the list head while rows are ticked: sets the status of all of them. Each button counts the rows it applies to. */
+function SelectionBar({ selection, onClear, onChanged, notify }: { selection: Request[]; onClear: () => void; onChanged: () => Promise<void>; notify: (s: string) => void }) {
+  const [closing, setClosing] = useState(false); const [note, setNote] = useState(''); const [busy, setBusy] = useState(false); const [error, setError] = useState('');
+  const able = (verb: StatusVerb) => selection.filter((r) => canChange(verb, r));
+  const run = async (verb: StatusVerb, done: string, text = '') => {
+    const targets = able(verb); if (busy || !targets.length) return;
+    if (verb === 'archive' && !confirm(`Archive ${count(targets.length)}? They are closed (the AI stops on them) and move to the "Archived" list. You can restore them from there.`)) return;
+    setBusy(true); setError('');
+    try {
+      const { changed, skipped } = await api.setStatusMany(targets.map((r) => r.uid), verb, text);
+      await onChanged().catch(() => undefined); // the change is saved even when the list cannot refresh
+      notify(`${count(changed.length)} ${done}${skipped.length ? ` · skipped ${skipped.map((s) => s.id).join(', ')}` : ''}`); onClear();
+    } catch (e) { setError(e instanceof Error ? e.message : 'Could not change the requests'); } finally { setBusy(false); }
+  };
+  const close = () => void run('close', 'closed', note.trim());
+  return <div className="selection-bar" role="group" aria-label="Selected requests"><b>{selection.length} selected</b>
+    {closing ? <div className="close-form">
+      <input autoFocus value={note} maxLength={2000} disabled={busy} onChange={(e) => setNote(e.target.value)} aria-label="Closing note" placeholder="Why are they done? (optional, saved on each request)" onKeyDown={(e) => { if (e.key === 'Enter') close(); if (e.key === 'Escape') setClosing(false); }}/>
+      <button type="button" className="reject" disabled={busy} onClick={() => setClosing(false)}>Cancel</button>
+      <button type="button" className="approve" disabled={busy || !able('close').length} onClick={close}><Check size={14}/>{busy ? 'Closing…' : `Close ${count(able('close').length)}`}</button>
+    </div> : <div className="control-buttons">
+      {bulkVerbs.map(({ verb, label, done, Icon }) => { const n = able(verb).length; return n > 0 && <button type="button" key={verb} disabled={busy} title={`${label} ${count(n)}`} onClick={() => verb === 'close' ? setClosing(true) : void run(verb, done)}><Icon size={14}/> {label}{n < selection.length && ` (${n})`}</button>; })}
+      <button type="button" disabled={busy} onClick={onClear}><X size={14}/> Clear</button>
+    </div>}
+    {error && <span className="form-error" role="alert">{error}</span>}
+  </div>;
+}
+
+/** One line per request: tick box, chevron, id (copy), state pill, source / waiting chips, scope and question. Click to open it in place. */
+function RequestRow({ request, open, picked, onPick, pack, onToggle, onCopy }: { request: Request; open: boolean; picked: boolean; onPick: (range: boolean) => void; pack: string; onToggle: () => void; onCopy: () => void }) {
   const pill = rowPill(request); const Icon = pillIcon[pill.kind]; const source = sourceChip(request.source); const waiting = waitingChip(request); const running = runningChip(request); const scope = scopeOf(request);
   const replies = request.replies.length;
   const info = [stateMeta[request.state]?.label, pack, request.machine, relative(request.createdAt), replies && `${replies} repl${replies === 1 ? 'y' : 'ies'}`].filter(Boolean).join(' · ');
   return <div className="request-row" onClick={onToggle} title={info}>
+    <PickBox checked={picked} label={`Select ${request.id}`} onPick={onPick}/>
     <button type="button" className="row-chevron" aria-expanded={open} aria-label={open ? `Collapse ${request.id}` : `Expand ${request.id}`} onClick={(e) => { e.stopPropagation(); onToggle(); }}>{open ? <ChevronDown size={15}/> : <ChevronRight size={15}/>}</button>
     <span className="row-id-pill"><code>{request.id}</code><button type="button" title={`Copy ${request.id}`} aria-label={`Copy ${request.id}`} onClick={(e) => { e.stopPropagation(); onCopy(); }}><Copy size={12}/></button></span>
     <span className={`row-pill ${pill.tone}`}><Icon size={13}/>{pill.label}</span>
@@ -162,7 +209,7 @@ function RequestDetail({ request, pack, tools, flash, draft, onDraftUsed, onClos
  */
 function RequestControls({ request, notify }: { request: Request; notify: (s: string) => void }) {
   const [closing, setClosing] = useState(false); const [note, setNote] = useState(''); const [busy, setBusy] = useState(false); const [error, setError] = useState('');
-  const run = async (verb: 'close' | 'reopen' | 'archive' | 'restore', done: string, text = '') => {
+  const run = async (verb: StatusVerb, done: string, text = '') => {
     setBusy(true); setError('');
     try { await api.setStatus(request.uid, verb, text); setClosing(false); setNote(''); notify(done); }
     catch (e) { setError(e instanceof Error ? e.message : 'Could not change the request'); } finally { setBusy(false); }

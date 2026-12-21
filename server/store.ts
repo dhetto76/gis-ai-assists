@@ -61,6 +61,17 @@ export function lifecycleOf(changes: RequestStatus[]): Lifecycle {
   return { closed, archived, closedBy: by?.by, closedAt: by?.at, closeNote: close?.change === 'closed' && close.note ? close.note : undefined, archivedAt: archived ? archive?.at : undefined };
 }
 
+/** What a person can do to a request's status, and the change each one records. */
+export const STATUS_CHANGES = { close: 'closed', reopen: 'reopened', archive: 'archived', restore: 'restored' } as const;
+export type StatusVerb = keyof typeof STATUS_CHANGES;
+/** Why a request cannot take this status change now; undefined when it can. */
+export function statusRefusal(verb: StatusVerb, r: Pick<Lifecycle, 'closed' | 'archived'>): string | undefined {
+  if (verb === 'close') return r.closed ? 'This request is already closed.' : undefined;
+  if (verb === 'reopen') return !r.closed ? 'This request is open.' : r.archived ? 'Restore it from the archive first.' : undefined;
+  if (verb === 'archive') return r.archived ? 'This request is already archived.' : undefined;
+  return r.archived ? undefined : 'This request is not archived.';
+}
+
 export function deriveState(request: Request, replies: Reply[], records: ActionRecord[], lifecycle?: Lifecycle) {
   if (request.state === 'closed' || lifecycle?.closed) return { state: 'closed', waitingReason: lifecycle?.archived ? 'Archived' : lifecycle?.closedBy ? `Closed by ${lifecycle.closedBy}` : 'Closed by user' };
   const lastRecord = records.at(-1); const lastReply = replies.at(-1);

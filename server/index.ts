@@ -3,7 +3,7 @@ import cors from 'cors';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { config } from './config.js';
-import { store } from './store.js';
+import { STATUS_CHANGES, statusRefusal, store, type RequestView, type StatusVerb } from './store.js';
 import { packs, findPack } from './packs.js';
 import { scrubSecrets } from './security.js';
 import { idleLimit, publish, subscribe, type HostSignal, type SignalDetail } from './relay.js';
@@ -206,18 +206,37 @@ app.post('/api/requests', asyncRoute(async (req, res) => {
  * alone; reopening sends it back to where it was. Archiving also closes it and hides it from the normal list.
  * Nothing is deleted: each change is a record in data/status, so every machine sees it and the history stays.
  */
-const STATUS_ROUTES = { close: 'closed', reopen: 'reopened', archive: 'archived', restore: 'restored' } as const;
-for (const verb of Object.keys(STATUS_ROUTES) as (keyof typeof STATUS_ROUTES)[]) app.post(`/api/requests/:uid/${verb}`, asyncRoute(async (req, res) => {
-  const request = (await store.view()).find((r) => r.uid === req.params.uid); if (!request) return res.status(404).json({ error: 'Request not found' });
-  const change = STATUS_ROUTES[verb];
-  const refused = ({ close: request.closed && 'This request is already closed.', reopen: !request.closed ? 'This request is open.' : request.archived && 'Restore it from the archive first.',
-    archive: request.archived && 'This request is already archived.', restore: !request.archived && 'This request is not archived.' } as const)[verb];
-  if (refused) return res.status(400).json({ error: refused });
-  const at = new Date().toISOString(); const note = String(req.body?.note || '').trim().slice(0, 2000);
-  const record = (c: typeof change, n = '') => RequestStatusSchema.parse({ uid: randomUUID(), requestUid: request.uid, change: c, note: n, by: config.user, at, machine: config.machine, toolVersion: config.version });
-  await store.append('status', record(change, note));
+const changeStatus = async (request: RequestView, verb: StatusVerb, note: string) => {
+  const change = STATUS_CHANGES[verb];
+  await store.append('status', RequestStatusSchema.parse({ uid: randomUUID(), requestUid: request.uid, change, note, by: config.user, at: new Date().toISOString(), machine: config.machine, toolVersion: config.version }));
   console.log(`${request.id}: ${change} by ${config.user}${note ? ` (${note})` : ''}.`);
+};
+const statusNote = (value: unknown) => String(value || '').trim().slice(0, 2000);
+for (const verb of Object.keys(STATUS_CHANGES) as StatusVerb[]) app.post(`/api/requests/:uid/${verb}`, asyncRoute(async (req, res) => {
+  const request = (await store.view()).find((r) => r.uid === req.params.uid); if (!request) return res.status(404).json({ error: 'Request not found' });
+  const refused = statusRefusal(verb, request); if (refused) return res.status(400).json({ error: refused });
+  await changeStatus(request, verb, statusNote(req.body?.note));
   emit(); res.json((await store.view()).find((r) => r.uid === request.uid));
+}));
+
+/**
+ * The same change for several requests at once (the ticked rows of the list). A request that cannot take it, for example
+ * because another machine closed it meanwhile, is skipped with the reason; the others still change.
+ */
+app.post('/api/requests/status', asyncRoute(async (req, res) => {
+  const { verb, uids } = req.body ?? {};
+  if (typeof verb !== 'string' || !Object.hasOwn(STATUS_CHANGES, verb)) return res.status(400).json({ error: 'Status must be close, reopen, archive or restore.' });
+  if (!Array.isArray(uids) || !uids.length || !uids.every((u) => typeof u === 'string')) return res.status(400).json({ error: 'Select at least one request.' });
+  const note = statusNote(req.body.note); const requests = await store.view();
+  const changed: string[] = []; const skipped: { id: string; reason: string }[] = [];
+  try {
+    for (const uid of new Set<string>(uids)) {
+      const request = requests.find((r) => r.uid === uid); const refused = request ? statusRefusal(verb as StatusVerb, request) : 'Request not found';
+      if (!request || refused) { skipped.push({ id: request?.id || uid, reason: refused! }); continue; }
+      await changeStatus(request, verb as StatusVerb, note); changed.push(request.id);
+    }
+  } finally { if (changed.length) emit(); }
+  res.json({ changed, skipped });
 }));
 
 /** A follow-up from the asker. It is added to the thread and the request goes back to the AI. */

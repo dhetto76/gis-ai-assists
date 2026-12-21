@@ -26,6 +26,21 @@ export function waitingChip(r: RowFacts): string | undefined {
   return reason && reason.toLowerCase() !== 'waiting for you' ? `Waiting for you · ${reason}` : 'Waiting for you';
 }
 
+export type StatusVerb = 'close' | 'reopen' | 'archive' | 'restore';
+/** Whether a request can take a status change now (the same rules as statusRefusal on the server). */
+export function canChange(verb: StatusVerb, r: { closed?: boolean; archived?: boolean }): boolean {
+  if (verb === 'close') return !r.closed && !r.archived;
+  if (verb === 'reopen') return !!r.closed && !r.archived;
+  return verb === 'archive' ? !r.archived : !!r.archived;
+}
+
+/** Ticks or unticks a row. With Shift, every row from the last one clicked to this one follows it. */
+export function togglePicked(picked: string[], shown: string[], uid: string, last?: string): string[] {
+  const from = last === undefined ? -1 : shown.indexOf(last); const to = shown.indexOf(uid);
+  const range = from < 0 || to < 0 ? [uid] : shown.slice(Math.min(from, to), Math.max(from, to) + 1);
+  return picked.includes(uid) ? picked.filter((u) => !range.includes(u)) : [...new Set([...picked, ...range])];
+}
+
 export type StateTab = { value: string; label: string; count: number };
 /** The state filter as tabs: All, each state, then Archived. Archived requests count only under Archived. */
 export function stateTabs(requests: RowFacts[]): StateTab[] {

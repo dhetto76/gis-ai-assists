@@ -104,6 +104,8 @@ Auto-approve can also be turned on or off in the app: **Settings › Auto-approv
 
 **Closing and archiving.** Under each request's title: **Close request** (optional note) stops the thread. No follow-ups or approvals are accepted, and the AI leaves it alone. **Reopen** brings it back. **Archive** closes it and hides it from the list; it is under **Archived** in the state filter, and **Restore** puts it back as it was. Nothing is deleted: each change is a record in `data/status/`, synced like the rest.
 
+**Several requests at once.** Tick the boxes at the start of the rows (Shift+click ticks a range; the box in the list head ticks everything in the current view). The list head then offers **Close** (one optional note for all), **Reopen**, **Archive** and **Restore**; a number shows when a button applies to only some of the ticked requests. Only requests visible in the list are changed.
+
 | Tools | What they do | Safeguards |
 |---|---|---|
 | `fs.list`, `fs.read` | List folders, read text files | Allowed folders only; `.env`, `.sde`, key files never read; secrets redacted |

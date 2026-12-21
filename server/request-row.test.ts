@@ -1,7 +1,26 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { rowPill, runningChip, showBackToTop, sourceChip, stateTabs, toggleExpanded, waitingChip } from '../src/request-row.js';
+import { canChange, togglePicked, rowPill, runningChip, showBackToTop, sourceChip, stateTabs, toggleExpanded, waitingChip } from '../src/request-row.js';
+import { statusRefusal } from './store.js';
+
+describe('selecting several requests', () => {
+  it('ticks and unticks one row, and a range with Shift in either direction', () => {
+    const shown = ['a', 'b', 'c', 'd', 'e'];
+    expect(togglePicked([], shown, 'b')).toEqual(['b']);
+    expect(togglePicked(['a', 'b'], shown, 'b')).toEqual(['a']);
+    expect(togglePicked(['b'], shown, 'd', 'b')).toEqual(['b', 'c', 'd']);
+    expect(togglePicked(['d'], shown, 'b', 'd').sort()).toEqual(['b', 'c', 'd']);
+    expect(togglePicked(['a', 'b', 'c', 'd'], shown, 'd', 'b')).toEqual(['a']);
+    expect(togglePicked(['a'], shown, 'c', 'gone')).toEqual(['a', 'c']); // the last row clicked is no longer in view
+  });
+
+  it('offers a status change exactly when the server accepts it', () => {
+    for (const r of [{ closed: false, archived: false }, { closed: true, archived: false }, { closed: true, archived: true }]) for (const verb of ['close', 'reopen', 'archive', 'restore'] as const) {
+      expect(canChange(verb, r), `${verb} ${JSON.stringify(r)}`).toBe(statusRefusal(verb, r) === undefined);
+    }
+  });
+});
 
 describe('request list row', () => {
   it('shows Answered, Open, Closed and Archived pills', () => {

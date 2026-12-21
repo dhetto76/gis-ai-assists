@@ -1,3 +1,4 @@
+import type { StatusVerb } from './request-row';
 import type { AllowedFolders, AutoApprove, ConnectionCheck, DefaultConnection, Health, Pack, Request, UpdateCheck } from './types';
 const json = async <T,>(url: string, init?: RequestInit): Promise<T> => { const response = await fetch(url, { ...init, headers: { 'Content-Type': 'application/json', ...init?.headers } }); const body = await response.json(); if (!response.ok) throw new Error(body.error || body.note || 'Request failed'); return body; };
 export const api = {
@@ -20,6 +21,8 @@ export const api = {
   autoApprove: () => json<AutoApprove>('/api/auto-approve'),
   setAutoApprove: (enabled: boolean, tools: string[], enterpriseWrites: boolean, scriptWrites: boolean) => json<AutoApprove>('/api/auto-approve', { method: 'POST', body: JSON.stringify({ enabled, tools, enterpriseWrites, scriptWrites }) }),
   /** Close, reopen, archive or restore a request (see server/index.ts). */
-  setStatus: (uid: string, verb: 'close' | 'reopen' | 'archive' | 'restore', note = '') => json<Request>(`/api/requests/${uid}/${verb}`, { method: 'POST', body: JSON.stringify({ note }) }),
+  setStatus: (uid: string, verb: StatusVerb, note = '') => json<Request>(`/api/requests/${uid}/${verb}`, { method: 'POST', body: JSON.stringify({ note }) }),
+  /** The same change for several requests; those that cannot take it come back in `skipped`. */
+  setStatusMany: (uids: string[], verb: StatusVerb, note = '') => json<{ changed: string[]; skipped: { id: string; reason: string }[] }>('/api/requests/status', { method: 'POST', body: JSON.stringify({ uids, verb, note }) }),
   reject: (uid: string, aid: string, reason: string) => json(`/api/requests/${uid}/actions/${aid}/reject`, { method: 'POST', body: JSON.stringify({ reason }) }),
 };
