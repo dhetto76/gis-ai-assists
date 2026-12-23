@@ -20,7 +20,7 @@ export const config = {
   port: asInt(process.env.PORT, 4310),
   machine: process.env.GIS_MACHINE_ID || 'GIS-01',
   user: process.env.GIS_USER || process.env.USERNAME || 'Analyst',
-  version: '0.4.29',
+  version: '0.4.30',
   /** Full path of the Git executable used for every Git command. */
   git: process.env.GIS_AI_GIT || 'C:\\Apps\\PortableGit\\bin\\git.exe',
   dataDir,
@@ -62,8 +62,8 @@ export const config = {
      * command line because a project's .claude/settings.json is ignored until the folder is trusted interactively.
      */
     allowedTools: asList(process.env.GIS_AI_HOST_ALLOWED_TOOLS || 'Bash(npm run cli -- inbox),Bash(npm run cli -- evidence *),Bash(npm run cli -- reply *),Edit(/logs/replies/**),Edit(/logs/develop/**)').concat(
-      // Pictures the asker attached (npm run cli -- inbox lists them under "pictures"): the round may look at them, nothing else.
-      process.env.GIS_AI_HOST_ALLOWED_TOOLS ? [] : [`Read(${permissionPath(path.join(dataDir, 'screenshots'))})`]),
+      // Pictures and text files the asker attached (npm run cli -- inbox lists them under "pictures" and "attachments"): the round may read them, nothing else.
+      process.env.GIS_AI_HOST_ALLOWED_TOOLS ? [] : ['screenshots', 'attachments'].map((folder) => `Read(${permissionPath(path.join(dataDir, folder))})`)),
     /** Before each round the host fast-forwards its own code to origin/main and restarts if it changed (only when on main with no local edits). */
     autoPull: asBool(process.env.GIS_AI_HOST_AUTO_PULL, true),
     /** A round stops at this cost in US dollars (Claude's --max-budget-usd). 0 = no limit. */

@@ -63,11 +63,15 @@ npm run cli -- reply reply.json   # validate and append a sectioned reply
 
 ## Asking the same question again
 
-While a question is typed in **New request**, the app compares it with earlier requests, including follow-ups and closed or archived threads. When one asks the same thing, the form shows it with the AI's last answer and a **Continue in AI0006** button. The button opens that thread with the typed text and pictures in its reply box; nothing is sent until you press Send. A closed thread must be reopened first. **Send as new request anyway** still makes a new request. The check compares words in the page itself ([src/similar-requests.ts](src/similar-requests.ts)): it costs nothing, but a repeat in completely different words is not found. A request for another scope or dataset is not treated as the same question.
+While a question is typed in **New request**, the app compares it with earlier requests, including follow-ups and closed or archived threads. When one asks the same thing, the form shows it with the AI's last answer and a **Continue in AI0006** button. The button opens that thread with the typed text, pictures and files in its reply box; nothing is sent until you press Send. A closed thread must be reopened first. **Send as new request anyway** still makes a new request. The check compares words in the page itself ([src/similar-requests.ts](src/similar-requests.ts)): it costs nothing, but a repeat in completely different words is not found. A request for another scope or dataset is not treated as the same question.
 
 ## Pictures in a request or follow-up
 
-Paste a screenshot into the question or the reply box with **Ctrl+V**, drop an image file on it, or use the picture button. Up to 6 pictures per message (PNG, JPEG, GIF or WebP, 8 MB each); a follow-up may be only pictures. They are saved in the synced data folder (`data/screenshots/`) and shown as thumbnails in the thread. The inbox lists them under `pictures`, and the unattended round may read only that folder (`Read(/data/screenshots/**)` is added to its allowed tools unless `GIS_AI_HOST_ALLOWED_TOOLS` is set). Pictures are not scrubbed for secrets the way text is, so crop out anything private.
+Paste a screenshot into the question or the reply box with **Ctrl+V**, drop an image file on it, or use the picture button. Up to 6 pictures per message (PNG, JPEG, GIF or WebP, 8 MB each); a follow-up may be only pictures. They are saved in the synced data folder (`data/screenshots/`) and shown as thumbnails in the thread. The inbox lists them under `pictures`, and the unattended round may read that folder (`Read(/data/screenshots/**)` is added to its allowed tools unless `GIS_AI_HOST_ALLOWED_TOOLS` is set). Pictures are not scrubbed for secrets the way text is, so crop out anything private.
+
+## Files in a request or follow-up
+
+Attach `.txt` and `.csv` files with the paperclip button, or drop or paste them like pictures: up to 5 per message, 2 MB each; a follow-up may be only files. They are saved as UTF-8 in the synced data folder (`data/attachments/`) and shown by name in the thread; click one to open it as text. The inbox lists them under `attachments`, and the unattended round may read that folder too. Recognised passwords and keys are replaced with `[REDACTED]` as in typed text, but every column is kept, so remove personal data first. For an Excel workbook, save the sheet as CSV. The AI host needs a version with this feature to see the files; an older one answers without them.
 
 After an update the open page reloads itself once the app is back on the new version.
 
@@ -75,7 +79,7 @@ After an update the open page reloads itself once the app is back on the new ver
 
 ## Where things go in the app
 
-The sidebar holds **Requests** and the machine name, nothing more. Everything about one request (results, actions, pictures) lives in that request's thread. Settings for the whole machine are sections of one **Settings** window, opened by clicking the machine name (`src/settings.tsx`, `SECTIONS`), and an action that needs a setting links to its section. New features follow the same rule, including the ones the development round builds (`.claude/commands/gis-ai-develop.md`).
+The sidebar holds **Requests** and the machine name, nothing more. Everything about one request (results, actions, pictures, files) lives in that request's thread. Settings for the whole machine are sections of one **Settings** window, opened by clicking the machine name (`src/settings.tsx`, `SECTIONS`), and an action that needs a setting links to its section. New features follow the same rule, including the ones the development round builds (`.claude/commands/gis-ai-develop.md`).
 
 ## Files and GIS editing on a GIS machine
 

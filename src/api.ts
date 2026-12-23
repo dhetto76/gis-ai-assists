@@ -6,9 +6,11 @@ export const api = {
   create: (body: unknown) => json('/api/requests', { method: 'POST', body: JSON.stringify(body) }),
   /** `confirmEnterprise` is the ticked box for an edit to enterprise (.sde) data. */
   approve: (uid: string, aid: string, target: { workspace: string; version: string }, confirmation = '', confirmEnterprise = false) => json(`/api/requests/${uid}/actions/${aid}/approve`, { method: 'POST', body: JSON.stringify({ ...target, confirmation, confirmEnterprise }) }),
-  followUp: (uid: string, text: string, screenshots: string[] = []) => json(`/api/requests/${uid}/messages`, { method: 'POST', body: JSON.stringify({ text, screenshots }) }),
+  followUp: (uid: string, text: string, screenshots: string[] = [], files: { name: string; original: string }[] = []) => json(`/api/requests/${uid}/messages`, { method: 'POST', body: JSON.stringify({ text, screenshots, files }) }),
   /** Uploads one pasted or attached picture; returns the name to send with the request or follow-up. */
   uploadScreenshot: (dataUrl: string) => json<{ name: string }>('/api/screenshots', { method: 'POST', body: JSON.stringify({ dataUrl }) }),
+  /** Uploads one .txt or .csv file; returns the stored name to send with the request or follow-up. */
+  uploadAttachment: (name: string, dataUrl: string) => json<{ name: string }>('/api/attachments', { method: 'POST', body: JSON.stringify({ name, dataUrl }) }),
   checkUpdate: () => json<UpdateCheck>('/api/update/check', { method: 'POST', body: '{}' }),
   install: (version: string) => json<{ from: string; to: string }>('/api/update', { method: 'POST', body: JSON.stringify({ version }) }),
   allowedFolders: () => json<AllowedFolders>('/api/allowed-folders'),

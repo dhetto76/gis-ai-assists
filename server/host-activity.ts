@@ -38,6 +38,7 @@ const fields = (input: Record<string, unknown>) => ['command', 'file_path', 'pat
 export function sourceOf(input: Record<string, unknown>): string {
   const text = fields(input);
   if (/screenshots\//.test(text)) return 'picture from the asker (via data store)';
+  if (/attachments\//.test(text)) return 'file from the asker (via data store)';
   if (/npm run cli -- (inbox|evidence)/.test(text)) return 'requests and results from the GIS machines (via data store)';
   if (/npm run cli -- reply|logs\/replies\//.test(text)) return 'reply to the asker';
   if (/logs\/develop\//.test(text)) return 'request for a new version';
@@ -50,7 +51,7 @@ export function sourceOf(input: Record<string, unknown>): string {
 export function describeTool(name: string, input: Record<string, unknown> = {}): string {
   const file = nameOf(input.file_path);
   switch (name) {
-    case 'Read': return /screenshots\//.test(file) ? `Looking at picture ${path.basename(file)}` : `Reading ${file}`;
+    case 'Read': return /screenshots\//.test(file) ? `Looking at picture ${path.basename(file)}` : /attachments\//.test(file) ? `Reading attached file ${path.basename(file)}` : `Reading ${file}`;
     case 'Edit': case 'MultiEdit': return `Editing ${file}`;
     case 'Write': return /logs\/replies\//.test(file) ? `Writing the reply ${path.basename(file)}` : /logs\/develop\//.test(file) ? `Asking for a new version: ${file}` : `Writing ${file}`;
     case 'Grep': return `Searching for “${short(input.pattern, 80)}”${input.path ? ` in ${nameOf(input.path)}` : ''}`;

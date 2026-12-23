@@ -10,7 +10,7 @@ type Collection = 'requests' | 'replies' | 'actions' | 'rounds' | 'runs' | 'rele
 
 export class FileStore {
   constructor(public root = config.dataDir) {}
-  async init() { await Promise.all(['requests', 'replies', 'actions', 'rounds', 'runs', 'releases', 'status', 'screenshots'].map((p) => mkdir(path.join(this.root, p), { recursive: true }))); }
+  async init() { await Promise.all(['requests', 'replies', 'actions', 'rounds', 'runs', 'releases', 'status', 'screenshots', 'attachments'].map((p) => mkdir(path.join(this.root, p), { recursive: true }))); }
   private async listRaw(collection: Collection) {
     await this.init(); const dir = path.join(this.root, collection);
     const names = (await readdir(dir)).filter((n) => n.endsWith('.json')).sort();

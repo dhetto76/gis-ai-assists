@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { normalizeReply } from './reply-format.js';
 import { SCREENSHOT_NAME } from './screenshots.js';
+import { AttachmentSchema, MAX_ATTACHMENTS } from './attachments.js';
 
 export const RequestState = z.enum(['waiting-ai', 'waiting-user', 'running', 'answered', 'closed']);
 export const ActionState = z.enum(['proposed', 'approved', 'running', 'done', 'failed', 'rejected', 'cancelled']);
@@ -33,6 +34,8 @@ export const RequestSchema = z.object({
   scopeTag: z.string().max(80).optional(),
   /** Pictures attached by the asker: file names in the data folder's screenshots/. */
   screenshots: z.array(z.string().regex(SCREENSHOT_NAME)).max(6).default([]),
+  /** Text files (.txt, .csv) attached by the asker, saved in the data folder's attachments/. */
+  files: z.array(AttachmentSchema).max(MAX_ATTACHMENTS).default([]),
   state: RequestState, waitingReason: z.string(), createdBy: z.string(), createdAt: z.string().datetime(), machine: z.string(), toolVersion: z.string(),
 });
 export type Request = z.infer<typeof RequestSchema>;
@@ -110,6 +113,8 @@ export const ReplySchema = z.preprocess(normalizeReply, z.object({
   message: z.string().max(10000).optional(),
   /** Pictures the asker attached to a follow-up: file names in the data folder's screenshots/. */
   screenshots: z.array(z.string().regex(SCREENSHOT_NAME)).max(6).default([]),
+  /** Text files the asker attached to a follow-up. */
+  files: z.array(AttachmentSchema).max(MAX_ATTACHMENTS).default([]),
 }));
 export type Reply = z.infer<typeof ReplySchema>;
 

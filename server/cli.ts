@@ -7,6 +7,7 @@
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { screenshotPath } from './screenshots.js';
+import { attachmentPath, countLines, type Attachment } from './attachments.js';
 import { randomUUID } from 'node:crypto';
 import { config } from './config.js';
 import { store } from './store.js';
@@ -21,15 +22,17 @@ const print = (value: unknown) => process.stdout.write(`${JSON.stringify(value, 
 
 async function main() {
   if (command === 'inbox') {
-    // Pictures the asker attached, as files the round may open with Read (only files that exist; old SS ids have none).
-    const file = async (name: string) => { try { const p = screenshotPath(name); const rel = path.relative(process.cwd(), p); return (await stat(p)).isFile() ? (rel.startsWith('..') || path.isAbsolute(rel) ? p : rel).split(path.sep).join('/') : undefined; } catch { return undefined; } };
+    // Pictures and text files the asker attached, as files the round may open with Read (only files that exist; old SS ids have none).
+    const file = async (name: string, locate: (name: string) => string) => { try { const p = locate(name); const rel = path.relative(process.cwd(), p); return (await stat(p)).isFile() ? (rel.startsWith('..') || path.isAbsolute(rel) ? p : rel).split(path.sep).join('/') : undefined; } catch { return undefined; } };
     const waiting = (await store.view()).filter((r) => r.state === 'waiting-ai');
     print(await Promise.all(waiting.map(async (r) => {
       const attached = [...r.screenshots.map((name) => ({ name, from: 'question' })), ...r.replies.filter((x) => x.via === 'person').flatMap((x) => x.screenshots.map((name) => ({ name, from: `follow-up ${x.at}` })))];
-      const pictures = (await Promise.all(attached.map(async (p) => ({ ...p, file: await file(p.name) })))).filter((p) => p.file);
+      const pictures = (await Promise.all(attached.map(async (p) => ({ ...p, file: await file(p.name, screenshotPath) })))).filter((p) => p.file);
+      const sent: (Attachment & { from: string })[] = [...r.files.map((f) => ({ ...f, from: 'question' })), ...r.replies.filter((x) => x.via === 'person').flatMap((x) => x.files.map((f) => ({ ...f, from: `follow-up ${x.at}` })))];
+      const attachments = (await Promise.all(sent.map(async ({ name, original, size, from }) => { const found = await file(name, attachmentPath); return found ? [{ name: original, from, size, lines: await countLines(attachmentPath(name)), file: found }] : []; }))).flat();
       // 'general' or 'gis', worked out for old requests that were stored without one.
       const withCategory = { ...r, category: requestCategory(r) };
-      return pictures.length ? { ...withCategory, pictures } : withCategory;
+      return { ...withCategory, ...(pictures.length ? { pictures } : {}), ...(attachments.length ? { attachments } : {}) };
     })));
     return;
   }

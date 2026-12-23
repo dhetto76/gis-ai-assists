@@ -22,6 +22,7 @@ import { connectionStatus } from './connection-status.js';
 import { allowedFolders, isInside, isLocalUi, localDrives } from './allowed-folders.js';
 import { autoApprove } from './auto-approve.js';
 import { checkScreenshots, saveScreenshot, screenshotPath, SCREENSHOT_NAME } from './screenshots.js';
+import { ATTACHMENT_NAME, attachmentPath, checkAttachments, saveAttachment } from './attachments.js';
 
 // One copy of the app per data folder: two would sync the same Git folder at once (leaving stale Git locks that stop
 // every later sync) and run each approved action twice.
@@ -36,9 +37,9 @@ for (const signal of ['SIGINT', 'SIGTERM', 'SIGBREAK'] as const) process.on(sign
 
 const app = express(); const clients = new Set<express.Response>();
 app.use(cors());
-/** Pictures are larger than any other body, so only their upload route takes up to 12 MB (8 MB once decoded). */
-const smallJson = express.json({ limit: '2mb' }); const pictureJson = express.json({ limit: '12mb' });
-app.use((req, res, next) => (req.path === '/api/screenshots' ? pictureJson : smallJson)(req, res, next));
+/** Pictures and files are larger than any other body, so only their upload routes take up to 12 MB (8 MB once decoded). */
+const smallJson = express.json({ limit: '2mb' }); const uploadJson = express.json({ limit: '12mb' });
+app.use((req, res, next) => (['/api/screenshots', '/api/attachments'].includes(req.path) ? uploadJson : smallJson)(req, res, next));
 const broadcast = (event = 'change') => { for (const client of clients) client.write(`event: ${event}\ndata: ${JSON.stringify({ at: new Date().toISOString() })}\n\n`); };
 
 /**
@@ -186,6 +187,16 @@ app.get('/api/screenshots/:name', (req, res) => {
   res.set({ 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'", 'Cache-Control': 'private, max-age=86400, immutable' });
   res.sendFile(screenshotPath(name), (error) => { if (error && !res.headersSent) res.status(404).json({ error: 'Picture not found' }); });
 });
+/** Text files (.txt, .csv), uploaded the same way. Always served as plain text, so nothing in one can run in the page. */
+app.post('/api/attachments', asyncRoute(async (req, res) => {
+  if (!sameSite(req)) return res.status(403).json({ error: 'Files can be attached only from this app.' });
+  res.status(201).json({ name: await saveAttachment(String(req.body?.name || ''), String(req.body?.dataUrl || '')) });
+}));
+app.get('/api/attachments/:name', (req, res) => {
+  const name = String(req.params.name); if (!ATTACHMENT_NAME.test(name)) return res.status(404).json({ error: 'File not found' });
+  res.set({ 'Content-Type': 'text/plain; charset=utf-8', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'", 'Cache-Control': 'private, max-age=86400, immutable' });
+  res.sendFile(attachmentPath(name), (error) => { if (error && !res.headersSent) res.status(404).json({ error: 'File not found' }); });
+});
 app.get('/api/packs',(_req, res) => res.json(packs.map((p) => ({ ...p, tools: p.tools.map(({ parameters: _parameters, requiredEntities: _required, ...tool }) => tool) }))));
 app.get('/api/requests', asyncRoute(async (_req, res) => res.json(await store.view())));
 app.get('/api/events', (req, res) => { res.set({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' }); res.flushHeaders(); res.write(`event: ready\ndata: {}\n\n`); clients.add(res); req.on('close', () => clients.delete(res)); });
@@ -195,9 +206,9 @@ app.post('/api/requests', asyncRoute(async (req, res) => {
   let chosen: ReturnType<typeof categorize>;
   try { chosen = categorize(req.body.category ?? req.body.snapshot?.category, req.body.source, req.body.snapshot || {}); } catch { return res.status(400).json({ error: 'Category must be general or gis' }); }
   const now = new Date().toISOString(); const captured = await adapter.capture(chosen.source, withDefaultConnection(chosen.snapshot));
-  const scopeTag = String(req.body.scopeTag || '').trim() || undefined; const screenshots = await checkScreenshots(req.body.screenshots);
+  const scopeTag = String(req.body.scopeTag || '').trim() || undefined; const screenshots = await checkScreenshots(req.body.screenshots); const files = await checkAttachments(req.body.files);
   const record = RequestSchema.parse({ id: await store.nextId('AI'), uid: randomUUID(), pack: pack.id, source: chosen.source, question: req.body.question, scopeTag,
-    snapshot: scrubSecrets(captured, pack.denyFields), screenshots, state: 'waiting-ai', waitingReason: 'New request', createdBy: config.user, createdAt: now, machine: config.machine, toolVersion: config.version });
+    snapshot: scrubSecrets(captured, pack.denyFields), screenshots, files, state: 'waiting-ai', waitingReason: 'New request', createdBy: config.user, createdAt: now, machine: config.machine, toolVersion: config.version });
   await store.append('requests', record); const relay = await publish('ai-request'); emit(); res.status(201).json({ record, relay });
 }));
 
@@ -243,12 +254,12 @@ app.post('/api/requests/status', asyncRoute(async (req, res) => {
 app.post('/api/requests/:uid/messages', asyncRoute(async (req, res) => {
   const request = (await store.view()).find((r) => r.uid === req.params.uid); if (!request) return res.status(404).json({ error: 'Request not found' });
   if (request.state === 'closed') return res.status(400).json({ error: 'This request is closed. Start a new request instead.' });
-  const text = String(req.body.text || '').trim(); const screenshots = await checkScreenshots(req.body.screenshots);
-  if (!text && !screenshots.length) return res.status(400).json({ error: 'Write a message or paste a picture first.' });
+  const text = String(req.body.text || '').trim(); const screenshots = await checkScreenshots(req.body.screenshots); const files = await checkAttachments(req.body.files);
+  if (!text && !screenshots.length && !files.length) return res.status(400).json({ error: 'Write a message or attach a picture or file first.' });
   if (text.length > 10000) return res.status(400).json({ error: 'The message is too long (10,000 characters at most).' });
   const message = text ? scrubSecrets(text, findPack(request.pack)?.denyFields || []) as string : '';
-  const conclusion = message || `(${screenshots.length} picture${screenshots.length === 1 ? '' : 's'} attached)`;
-  const reply = ReplySchema.parse({ uid: randomUUID(), to: request.uid, sections: { conclusion, evidence: [] }, message: message || undefined, screenshots,
+  const conclusion = message || `(${[[screenshots.length, 'picture'], [files.length, 'file']].filter(([n]) => n).map(([n, what]) => `${n} ${what}${n === 1 ? '' : 's'}`).join(' and ')} attached)`;
+  const reply = ReplySchema.parse({ uid: randomUUID(), to: request.uid, sections: { conclusion, evidence: [] }, message: message || undefined, screenshots, files,
     version: config.version, via: 'person', by: config.user, at: new Date().toISOString(), machine: config.machine });
   await store.append('replies', reply);
   if (!config.gitSync.enabled) await publish('ai-request'); // with Git sync on, the signal goes out once the push lands

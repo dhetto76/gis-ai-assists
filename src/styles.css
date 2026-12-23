@@ -42,7 +42,7 @@ button.identity:hover .identity-gear{color:#eaf5f1}
 .picture-tray figure{position:relative;margin:0;width:72px;height:54px;border:1px solid var(--line);border-radius:7px;overflow:hidden;background:#f2f5f4}
 .picture-tray img{width:100%;height:100%;object-fit:cover;display:block}
 .picture-tray figure button{position:absolute;top:3px;right:3px;width:18px;height:18px;border:0;border-radius:50%;background:#0b1916cc;color:#fff;display:grid;place-items:center;cursor:pointer;padding:0}
-.picture-tray small{font-size:12px;color:var(--muted);flex-basis:100%}
+.picture-tray .tray-note{font-size:12px;color:var(--muted);flex-basis:100%}
 .new-pictures{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:-4px 0 12px}
 .new-pictures .picture-tray{flex-basis:100%}
 .new-pictures>small{font-size:13px;color:var(--muted)}
@@ -50,6 +50,11 @@ button.identity:hover .identity-gear{color:#eaf5f1}
 .sent-pictures a{display:block;width:150px;height:100px;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:#f2f5f4}
 .sent-pictures img{width:100%;height:100%;object-fit:cover;display:block}
 .sent-pictures a:hover{border-color:#3b8d74}
+.sent-files{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.file-chip{display:inline-flex;align-items:center;gap:7px;max-width:280px;height:34px;padding:0 10px;border:1px solid var(--line2);border-radius:8px;background:#141414;color:var(--text);font-size:13px;text-decoration:none}
+.file-chip svg{flex:none}.file-chip b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.file-chip small{flex:none;font-size:12px;color:var(--muted)}
+.file-chip button{flex:none;border:0;background:transparent;color:var(--muted);display:grid;place-items:center;padding:3px;cursor:pointer}.file-chip button:hover{color:var(--text)}
+a.file-chip:hover{border-color:#6a6a6a}
 .folder-warning{display:flex;gap:9px;align-items:flex-start;margin:10px 0;padding:10px 12px;border:1px solid #f0d199;background:#fff8ea;border-radius:8px;color:#6b4a12;font-size:13px}
 .folder-warning p{margin:0;flex:1;line-height:1.45}
 .folder-warning svg{flex:none;margin-top:1px}
