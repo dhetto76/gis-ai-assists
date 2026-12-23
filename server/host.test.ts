@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { describeStep, parseStreamLine, plain, roundOutcome, splitLines } from './host-activity.js';
 import { RoundGate, requestMark, spentOn, waitingOnPeople, type RoundRecord } from './host-rounds.js';
-import { autoApprovedCount } from './runner.js';
-import type { ActionRecord } from './model.js';
+import { autoApprovedCount, heldByCap } from './runner.js';
+import type { Action, ActionRecord } from './model.js';
 import type { RequestView } from './store.js';
 
 const assistant = (...content: unknown[]) => JSON.stringify({ type: 'assistant', message: { content } });
@@ -112,5 +112,18 @@ describe('the per-request auto-approve cap', () => {
   it('counts each action approved without a click once', () => {
     const rec = (aid: string, state: ActionRecord['state'], approval?: 'manual' | 'auto') => ({ actionAid: aid, state, approval }) as ActionRecord;
     expect(autoApprovedCount([rec('A1', 'approved', 'auto'), rec('A1', 'running', 'auto'), rec('A1', 'approved', 'auto'), rec('A2', 'approved', 'manual'), rec('A3', 'approved', 'auto')])).toBe(2);
+  });
+
+  it('never holds back script-file writes, nor counts them; everything else still waits at the cap', () => {
+    const act = (aid: string, tool: string, path?: string) => ({ type: 'run', aid, tool, parameters: path ? { path } : {} }) as unknown as Extract<Action, { type: 'run' }>;
+    const auto = (aid: string) => ({ actionAid: aid, state: 'approved', approval: 'auto' }) as ActionRecord;
+    const js = act('A3', 'fs.write', 'C:\\a\\x.js'); const csv = act('A4', 'fs.write', 'C:\\a\\x.csv'); const py = act('A5', 'py.run');
+    const all = [act('A1', 'fs.read'), act('A2', 'fs.read'), js, csv, py]; const on = { scriptWrites: true };
+    const full = [auto('A1'), auto('A2')];
+    expect(heldByCap(on, js, all, full, 2)).toBe(false);
+    expect(heldByCap(on, csv, all, full, 2)).toBe(true);
+    expect(heldByCap(on, py, all, full, 2)).toBe(true);
+    expect(heldByCap(on, py, all, [auto('A1'), auto('A3')], 2)).toBe(false); // A3 is a script write: not counted
+    expect(heldByCap({ scriptWrites: false }, js, all, full, 2)).toBe(true);
   });
 });

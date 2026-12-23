@@ -25,9 +25,12 @@ const keepEligible = (tools: unknown) => { const names = new Set(eligibleTools()
 export const SCRIPT_EXTENSIONS = ['.py', '.pyt', '.pyw', '.ipynb', '.js', '.mjs', '.cjs', '.jsx', '.ts', '.tsx', '.html', '.htm', '.css', '.vue', '.svelte',
   '.ps1', '.psm1', '.bat', '.cmd', '.sh', '.r', '.sql', '.arcade', '.vb', '.cs', '.java', '.go', '.rs', '.rb', '.php', '.lua'];
 export const isScriptFile = (file: unknown) => typeof file === 'string' && SCRIPT_EXTENSIONS.includes(path.win32.extname(file).toLowerCase());
+/** An fs.write of a script that "Create and change script files" lets through. It is outside the per-request cap. */
+export const isAutoScriptWrite = (settings: Pick<AutoApproveChoice, 'scriptWrites'>, action: { tool: string; parameters?: Record<string, unknown> }) =>
+  settings.scriptWrites && action.tool === 'fs.write' && isScriptFile(action.parameters?.path);
 /** Whether this run action may start without a click under these settings (before the workspace, cap and enterprise checks). */
 export const coveredByAutoApprove = (settings: AutoApproveChoice, action: { tool: string; parameters?: Record<string, unknown> }) =>
-  settings.tools.includes(action.tool) || (settings.scriptWrites && action.tool === 'fs.write' && isScriptFile(action.parameters?.path));
+  settings.tools.includes(action.tool) || isAutoScriptWrite(settings, action);
 const inside = (child: string, parent: string) => { const k = (p: string) => process.platform === 'win32' ? p.toLowerCase() : p; const c = k(path.resolve(child)), p = k(path.resolve(parent)); return c === p || c.startsWith(p + path.sep); };
 
 export class AutoApproveSettings {

@@ -20,7 +20,7 @@ export const config = {
   port: asInt(process.env.PORT, 4310),
   machine: process.env.GIS_MACHINE_ID || 'GIS-01',
   user: process.env.GIS_USER || process.env.USERNAME || 'Analyst',
-  version: '0.4.28',
+  version: '0.4.29',
   /** Full path of the Git executable used for every Git command. */
   git: process.env.GIS_AI_GIT || 'C:\\Apps\\PortableGit\\bin\\git.exe',
   dataDir,
@@ -39,7 +39,7 @@ export const config = {
   autoApprove: { enabled: asBool(process.env.GIS_AI_AUTO_APPROVE), tools: asList(process.env.GIS_AI_AUTO_APPROVE_TOOLS || 'qc.inspect,qc.recheck,gp.describe,migration.validate,migration.reconcile,fs.list,fs.read,gis.query'), enterpriseWrites: asBool(process.env.GIS_AI_AUTO_APPROVE_ENTERPRISE_WRITES),
     /** fs.write on script/code files runs without a click (other files still wait for a person). On unless set to false. */
     scriptWrites: asBool(process.env.GIS_AI_AUTO_APPROVE_SCRIPT_WRITES, true),
-    /** At most this many actions are auto-approved on one request; after that each one waits for a person. Bounds the AI's investigation loop. */
+    /** At most this many actions are auto-approved on one request; after that each one waits for a person. Bounds the AI's investigation loop. Script-file writes (scriptWrites) are not counted or held back. */
     maxPerRequest: asInt(process.env.GIS_AI_AUTO_APPROVE_MAX_PER_REQUEST, 15) },
   /** Local file holding the auto-approve choice made in the app's Settings › Auto-approve. Never synced. */
   autoApproveFile: path.resolve(process.env.GIS_AI_AUTO_APPROVE_FILE || './auto-approve.local'),

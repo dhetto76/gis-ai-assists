@@ -92,7 +92,7 @@ GIS_AI_AUTO_APPROVE_TOOLS=qc.inspect,qc.recheck,gp.describe,migration.validate,m
 GIS_AI_AUTO_APPROVE_ENTERPRISE_WRITES=false     # optional starting value: let ticked writes also edit enterprise (.sde) data
 ```
 
-At most `GIS_AI_AUTO_APPROVE_MAX_PER_REQUEST` (15) actions run by themselves on one request; after that each one waits for a person, which bounds the AI's investigation loop.
+At most `GIS_AI_AUTO_APPROVE_MAX_PER_REQUEST` (15) actions run by themselves on one request; after that each one waits for a person, which bounds the AI's investigation loop. Script-file writes let through by **Create and change script files** neither count towards this limit nor wait because of it.
 
 Auto-approve can also be turned on or off in the app: **Settings › Auto-approve** (click the machine name at the bottom of the sidebar). Pick which tools it covers there: reads, and writes too if you want them to run by themselves (auto data repair). **Create and change script files** (on by default, `GIS_AI_AUTO_APPROVE_SCRIPT_WRITES`) lets the AI write code files without a click while data and other files still wait for a person; running a script is `py.run`/`gis.script`, approved on its own. Ticked GIS writes run by themselves on a file geodatabase; on enterprise data (`.sde`) only when **Include edits to enterprise geodatabases** is also on. Writes to DEFAULT/production stay blocked and app updates always need a person. The choice is saved in `auto-approve.local` (`GIS_AI_AUTO_APPROVE_FILE`, git-ignored, never synced), applies at once, and wins over the `.env` values above. Like allowed folders, only the app on that machine itself (localhost) can change it.
 

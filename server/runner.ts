@@ -1,5 +1,5 @@
 import { config } from './config.js';
-import { autoApprove, coveredByAutoApprove } from './auto-approve.js';
+import { autoApprove, coveredByAutoApprove, isAutoScriptWrite } from './auto-approve.js';
 import { defaultConnection } from './default-connection.js';
 import { actionRecord, dependentsToCancel, EmptyScopeError, FILES_TARGET, isEnterpriseWrite, isTransientError, needsWorkspace, resolveAutoTarget, runName, startBlocker, validateAction, validateTarget } from './actions.js';
 import { adapter, capData, ConnectionError, resultForRecord, RunError } from './adapter.js';
@@ -63,6 +63,15 @@ export async function cancelDependents(requestUid: string) {
 
 /** Actions on one request that started without a click (BRD FR-46: the per-request cap bounds the AI's loop). */
 export const autoApprovedCount = (records: ActionRecord[]) => new Set(records.filter((r) => r.state === 'approved' && r.approval === 'auto').map((r) => r.actionAid)).size;
+/**
+ * Whether the per-request cap holds this action back for a person. Script-file writes a machine lets through neither
+ * wait for the cap nor use it up: they run nothing and the original is backed up. Running a script still counts.
+ */
+export function heldByCap(settings: { scriptWrites: boolean }, action: Extract<Action, { type: 'run' }>, actions: Action[], records: ActionRecord[], max: number) {
+  if (isAutoScriptWrite(settings, action)) return false;
+  const scripts = new Set(actions.filter((a) => a.type === 'run' && isAutoScriptWrite(settings, a)).map((a) => a.aid));
+  return autoApprovedCount(records.filter((r) => !scripts.has(r.actionAid))) >= max;
+}
 
 /**
  * Starts actions whose tool is ticked in Settings › Auto-approve (or, with "script files" on, an fs.write of a
@@ -79,7 +88,7 @@ export async function autoApproveSweep(notify: () => void, log: (line: string) =
       const key = `${request.uid}/${action.aid}`; if (tried.has(key)) continue;
       if (request.actionRecords.some((r) => r.actionAid === action.aid)) continue; // auto never retries; a person does
       if (startBlocker(action, request.actionRecords)) continue;
-      const cap = autoApprovedCount(request.actionRecords) >= config.autoApprove.maxPerRequest;
+      const cap = heldByCap(settings, action, allActions(request), request.actionRecords, config.autoApprove.maxPerRequest);
       if (cap) { tried.add(key); log(`Auto-approve ${request.id}/${action.aid}: ${config.autoApprove.maxPerRequest} actions were already auto-approved on this request; waiting for a person.`); continue; }
       const resolved = needsWorkspace(action) ? resolveAutoTarget(allRecords, request.uid, config.machine, config.user, request.snapshot, { workspace: action.workspace, version: action.version }, defaultConnection.current()) : { target: FILES_TARGET, source: 'chosen' as const };
       tried.add(key);
