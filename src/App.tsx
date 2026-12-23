@@ -8,6 +8,7 @@ import { AttachButton, AttachmentTray, SentFiles, SentPictures, useAttachments }
 import { retryFrom, startTarget } from './approve-target';
 import { findSimilar } from './similar-requests';
 import { SettingsPanel, type SectionId } from './settings';
+import { showOnTab } from './tab-status';
 import { canChange, rowPill, runningChip, showBackToTop, sourceChip, stateTabs, toggleExpanded, togglePicked, waitingChip, type StatusVerb } from './request-row';
 
 /** What an action card needs to know about the machine this page runs on. */
@@ -58,6 +59,7 @@ export function App() {
   const listRef = useRef<HTMLDivElement>(null); const [atDepth, setAtDepth] = useState(false);
   const notifyCopy = useCallback((id: string) => void copyText(id).then((ok) => notify(ok ? `${id} copied` : `Could not copy ${id}`)), [notify]);
   const waitingForYou = requests.filter((r) => r.state === 'waiting-user').length;
+  useEffect(() => showOnTab(waitingForYou), [waitingForYou]);
   const latestOverall = useMemo(() => requests.flatMap((r) => r.replies.filter((reply) => reply.via !== 'person').map((reply) => ({ request: r, reply }))).sort((a, b) => b.reply.at.localeCompare(a.reply.at))[0], [requests]);
 
   const openLatest = () => {
