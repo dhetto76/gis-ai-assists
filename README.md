@@ -108,6 +108,8 @@ Auto-approve can also be turned on or off in the app: **Settings › Auto-approv
 
 **Seeing it from another tab.** While requests wait for you, the browser tab shows how many: in its title (`(2) Waiting for you · GIS AI Assist`) and as an amber badge on its icon ([src/tab-status.ts](src/tab-status.ts)). It is the same count as in the sidebar, for all machines.
 
+**Links.** Web addresses in what the AI writes (its reply, evidence, next action, proposed actions) and in run results are clickable and open in a new tab ([src/find-links.ts](src/find-links.ts)). Only `http` and `https` addresses are linked.
+
 **Closing and archiving.** Under each request's title: **Close request** (optional note) stops the thread. No follow-ups or approvals are accepted, and the AI leaves it alone. **Reopen** brings it back. **Archive** closes it and hides it from the list; it is under **Archived** in the state filter, and **Restore** puts it back as it was. Nothing is deleted: each change is a record in `data/status/`, synced like the rest.
 
 **Several requests at once.** Tick the boxes at the start of the rows (Shift+click ticks a range; the box in the list head ticks everything in the current view). The list head then offers **Close** (one optional note for all), **Reopen**, **Archive** and **Restore**; a number shows when a button applies to only some of the ticked requests. Only requests visible in the list are changed.

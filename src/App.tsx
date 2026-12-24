@@ -7,6 +7,7 @@ import { clock, hostBrief, hostLine, withHostWork } from './host-status';
 import { AttachButton, AttachmentTray, SentFiles, SentPictures, useAttachments } from './pictures';
 import { retryFrom, startTarget } from './approve-target';
 import { findSimilar } from './similar-requests';
+import { findLinks } from './find-links';
 import { SettingsPanel, type SectionId } from './settings';
 import { showOnTab } from './tab-status';
 import { canChange, reasonText, rowPill, showBackToTop, sourceChip, stateMeta, stateTabs, toggleExpanded, togglePicked, type StatusVerb } from './request-row';
@@ -259,18 +260,20 @@ function FollowUp({ request, notify, draft, onDraftUsed }: { request: Request; n
 }
 
 function Section({ title, tone, children }: { title: string; tone?: string; children: React.ReactNode }) { return <section className={`reply-section ${tone || ''}`}><h4>{title}</h4>{children}</section>; }
+/** Text from the AI or a run, with its web addresses clickable. They open in a new tab. `code` is for JSON and scripts. */
+function Linked({ text, code }: { text: string; code?: boolean }) { return <>{findLinks(text, !code).map((part, i) => part.href ? <a key={i} className="text-link" href={part.href} title={part.href} target="_blank" rel="noopener noreferrer">{part.text}</a> : part.text)}</>; }
 function ReplyView({ reply }: { reply: Reply }) {
   const s = reply.sections;
   return <div className="reply-body">
-    <Section title="Conclusion"><p>{s.conclusion}</p></Section>
-    {s.failedConnection && <Section title="Failed connection"><p>{s.failedConnection}</p></Section>}
-    {s.rootCause && <Section title="Root cause"><p>{s.rootCause.classification} <span className={`confidence ${s.rootCause.confidence}`}>{s.rootCause.confidence} confidence</span></p></Section>}
-    {s.evidence.length > 0 && <Section title="Evidence"><ul className="evidence">{s.evidence.map((e, i) => <li key={i}><span className={`etag ${e.tag.toLowerCase()}`}>[{e.tag}]</span><span>{e.text}</span></li>)}</ul></Section>}
-    {s.expectedResult && <Section title="Expected result"><p>{s.expectedResult}</p></Section>}
-    {s.recommendation && <Section title="Recommendation"><p>{s.recommendation}</p></Section>}
-    {s.alternative && <Section title="Alternative"><p>{s.alternative}</p></Section>}
-    {s.decisionRequired && <Section title="Decision required" tone="decision"><p>{s.decisionRequired}</p></Section>}
-    <div className="status-grid"><KeyValue label="Code updated" value={reply.codeUpdated}/><KeyValue label="Config updated" value={reply.configUpdated}/><KeyValue label="Next action" value={reply.nextAction}/><KeyValue label="Version" value={`v${reply.version}`}/></div>
+    <Section title="Conclusion"><p><Linked text={s.conclusion}/></p></Section>
+    {s.failedConnection && <Section title="Failed connection"><p><Linked text={s.failedConnection}/></p></Section>}
+    {s.rootCause && <Section title="Root cause"><p><Linked text={s.rootCause.classification}/> <span className={`confidence ${s.rootCause.confidence}`}>{s.rootCause.confidence} confidence</span></p></Section>}
+    {s.evidence.length > 0 && <Section title="Evidence"><ul className="evidence">{s.evidence.map((e, i) => <li key={i}><span className={`etag ${e.tag.toLowerCase()}`}>[{e.tag}]</span><span><Linked text={e.text}/></span></li>)}</ul></Section>}
+    {s.expectedResult && <Section title="Expected result"><p><Linked text={s.expectedResult}/></p></Section>}
+    {s.recommendation && <Section title="Recommendation"><p><Linked text={s.recommendation}/></p></Section>}
+    {s.alternative && <Section title="Alternative"><p><Linked text={s.alternative}/></p></Section>}
+    {s.decisionRequired && <Section title="Decision required" tone="decision"><p><Linked text={s.decisionRequired}/></p></Section>}
+    <div className="status-grid"><KeyValue label="Code updated" value={reply.codeUpdated}/><KeyValue label="Config updated" value={reply.configUpdated}/><KeyValue label="Next action" value={<Linked text={reply.nextAction}/>}/><KeyValue label="Version" value={`v${reply.version}`}/></div>
   </div>;
 }
 
@@ -297,7 +300,7 @@ function ActionCard({ request, action, tool, notify, here }: { request: Request;
   const enterpriseEdit = needsTarget && action.mode === 'write' && !!form && !!form.workspace.trim() && !fileGdb;
   return <div className={`action-card ${action.mode}`}>
     <div className="action-head"><div className="action-icon"><Activity size={18}/></div><div><small>{action.aid} · PROPOSED {action.mode.toUpperCase()} ACTION</small><b>{action.type === 'run' ? action.tool : `Update to ${action.version}`}</b></div>{record && <span className={`record-state ${record.state}`}>{record.connectionProblem ? 'connection problem' : retry ? 'transient error' : record.state}</span>}</div>
-    <p>{action.scope}</p>
+    <p><Linked text={action.scope}/></p>
     {action.type === 'run' && <ActionParameters action={action} tool={tool}/>}
     <div className="action-meta"><span>Target <b>{action.targetMachine}</b></span><span>Requires <b>v{action.requiresVersion}</b></span>{action.dependsOn && <span>Depends on <b>{action.dependsOn}</b></span>}{named && <span>For <b>{named}{action.version ? ` @ ${action.version}` : ''}</b></span>}</div>
     {record && <RecordDetail record={record} scopeTag={scopeOf(request)}/>}
@@ -325,8 +328,8 @@ function RecordDetail({ record, scopeTag }: { record: ActionRecord; scopeTag?: s
     {record.workspace && record.workspace !== '-' && <span>On <b>{record.workspace} @ {record.version}</b></span>}
     {record.approval && <span>{record.approval === 'auto' ? 'Auto-approved' : 'Approved by hand'}</span>}
     {record.loadedCounts && <span className="counts">Loaded {Object.entries(record.loadedCounts).map(([e, n]) => <b key={e} className={n === 0 ? 'zero' : ''}>{e} {n}</b>)}</span>}
-    {record.note && <p>{record.note}</p>}
-    {record.result?.data !== undefined && <details className="run-result"><summary>Result sent to AI</summary><pre>{JSON.stringify(record.result.data, null, 2)}</pre></details>}
+    {record.note && <p><Linked text={record.note}/></p>}
+    {record.result?.data !== undefined && <details className="run-result"><summary>Result sent to AI</summary><pre><Linked code text={JSON.stringify(record.result.data, null, 2)}/></pre></details>}
   </div>;
 }
 
@@ -335,8 +338,8 @@ function ActionParameters({ action, tool }: { action: Action; tool?: Tool }) {
   const { script, ...rest } = (action.parameters || {}) as Record<string, unknown>;
   return <details className="action-params" open={action.mode === 'write'}>
     <summary>{tool?.label || action.tool} · {action.mode === 'write' ? 'review exactly what will change' : 'parameters'}</summary>
-    {Object.keys(rest).length > 0 && <pre>{JSON.stringify(rest, null, 2)}</pre>}
-    {typeof script === 'string' && <><small>Script (runs with ArcGIS Pro's Python on {action.targetMachine})</small><pre className="script">{script}</pre></>}
+    {Object.keys(rest).length > 0 && <pre><Linked code text={JSON.stringify(rest, null, 2)}/></pre>}
+    {typeof script === 'string' && <><small>Script (runs with ArcGIS Pro's Python on {action.targetMachine})</small><pre className="script"><Linked code text={script}/></pre></>}
   </details>;
 }
 
@@ -346,7 +349,7 @@ function UpdateBanner({ release, current, onOpen }: { release: Release; current:
   return <div className={`update-banner${open ? ' open' : ''}`}><Sparkles size={15}/><div role="button" tabIndex={0} aria-expanded={open} title={open ? 'Show less' : 'Show the whole summary'} onClick={() => setOpen(!open)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpen(!open); } }}><b>Version {release.version} is available</b> <small>(this machine: {current}{release.requestId ? ` · built for ${release.requestId}` : ''})</small> <span className="update-summary">{release.summary}</span></div><button onClick={onOpen} title="Installing asks you to type UPDATE in Settings › Updates">Install update</button></div>;
 }
 
-function KeyValue({ label, value }: { label: string; value: string }) { return <div className="key-value"><small>{label}</small><span>{value}</span></div>; }
+function KeyValue({ label, value }: { label: string; value: React.ReactNode }) { return <div className="key-value"><small>{label}</small><span>{value}</span></div>; }
 /** Earlier requests that ask the same thing, under the question while it is typed: what the AI answered, and a button to continue there. */
 function SimilarRequests({ matches, disabled, onContinue }: { matches: ReturnType<typeof findSimilar<Request>>; disabled: boolean; onContinue: (r: Request) => void }) {
   return <div className="similar" role="status">{matches.length > 0 && <div className="similar-box">
