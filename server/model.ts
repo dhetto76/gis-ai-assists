@@ -3,7 +3,7 @@ import { normalizeReply } from './reply-format.js';
 import { SCREENSHOT_NAME } from './screenshots.js';
 import { AttachmentSchema, MAX_ATTACHMENTS } from './attachments.js';
 
-export const RequestState = z.enum(['waiting-ai', 'waiting-user', 'running', 'answered', 'closed']);
+export const RequestState = z.enum(['waiting-ai', 'waiting-user', 'running', 'closed']);
 export const ActionState = z.enum(['proposed', 'approved', 'running', 'done', 'failed', 'rejected', 'cancelled']);
 export type RequestState = z.infer<typeof RequestState>;
 export type ActionState = z.infer<typeof ActionState>;

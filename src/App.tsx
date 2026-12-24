@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Activity, Archive, ArrowUp, ArchiveRestore, Bot, Check, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, Clock3, Copy, CornerDownRight, Database, Filter, Lock, FolderOpen, HardDrive, Layers3, LockOpen, Map, MessageSquarePlus, Radio, RefreshCw, RotateCcw, Search, Send, Settings, ShieldCheck, Sparkles, X } from 'lucide-react';
+import { Activity, Archive, ArrowUp, ArchiveRestore, Bot, Check, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, Clock3, Copy, CornerDownRight, Database, Filter, Lock, FolderOpen, HardDrive, Layers3, LockOpen, Map, MessageSquarePlus, Play, Radio, RefreshCw, RotateCcw, Search, Send, Settings, ShieldCheck, Sparkles, UserRound, X } from 'lucide-react';
 import { api } from './api';
 import type { Action, ActionRecord, AllowedFolders, Health, Pack, Release, Reply, Request, Tool } from './types';
 import { syncProblem } from './sync-status';
@@ -9,16 +9,13 @@ import { retryFrom, startTarget } from './approve-target';
 import { findSimilar } from './similar-requests';
 import { SettingsPanel, type SectionId } from './settings';
 import { showOnTab } from './tab-status';
-import { canChange, rowPill, runningChip, showBackToTop, sourceChip, stateTabs, toggleExpanded, togglePicked, waitingChip, type StatusVerb } from './request-row';
+import { canChange, reasonText, rowPill, showBackToTop, sourceChip, stateMeta, stateTabs, toggleExpanded, togglePicked, type StatusVerb } from './request-row';
 
 /** What an action card needs to know about the machine this page runs on. */
 type Here = { machine: string; allowedFolders?: number; defaultConnection?: Health['defaultConnection']; openFolders: () => void; openConnection: () => void; host?: Health['host']; sync?: Health['sync'] };
 /** Re-renders every 30 s, so "since" and "min ago" lines stay current. */
 function useNow(ms = 30_000) { const [now, setNow] = useState(Date.now()); useEffect(() => { const t = setInterval(() => setNow(Date.now()), ms); return () => clearInterval(t); }, [ms]); return now; }
 
-const stateMeta: Record<string, { label: string; tone: string }> = {
-  'waiting-ai': { label: 'Waiting for AI', tone: 'violet' }, 'waiting-user': { label: 'Waiting for you', tone: 'amber' }, running: { label: 'Running', tone: 'blue' }, answered: { label: 'Answered', tone: 'green' }, closed: { label: 'Closed', tone: 'slate' },
-};
 const scopeOf = (r: Request) => r.scopeTag || r.snapshot.run?.scopeTag;
 /** 'general' or 'gis', as on the server: old requests without one are GIS when they name GIS fields or a GIS source. */
 const categoryOf = (r: Request) => r.snapshot.category === 'gis' || r.snapshot.category === 'general' ? r.snapshot.category : (r.source !== 'manual' || ['dataset', 'layer', 'workspace', 'version'].some((k) => String(r.snapshot[k] ?? '').trim()) ? 'gis' : 'general');
@@ -121,7 +118,7 @@ export function App() {
 
 function Empty({ text }: { text: string }) { return <div className="empty"><Sparkles size={24}/><p>{text}</p></div>; }
 function ScopeTag({ value }: { value?: string }) { return value ? <span className="scope-tag" title="Scope unit">{value}</span> : null; }
-const pillIcon = { answered: CircleCheck, open: Clock3, closed: Lock, archived: Archive } as const;
+const pillIcon = { 'waiting-ai': Clock3, 'waiting-user': UserRound, running: Play, closed: Lock, archived: Archive } as const;
 /** The tick box of a row, and of the list head (a dash when only some rows are ticked). `range` is a Shift+click. */
 function PickBox({ checked, some = false, disabled, label, onPick }: { checked: boolean; some?: boolean; disabled?: boolean; label: string; onPick: (range: boolean) => void }) {
   return <label className="pick" title={label} onClick={(e) => e.stopPropagation()} onMouseDown={(e) => { if (e.shiftKey) e.preventDefault(); }}><input type="checkbox" checked={checked} disabled={disabled} aria-label={label} ref={(el) => { if (el) el.indeterminate = some && !checked; }} onChange={(e) => onPick(!!(e.nativeEvent as MouseEvent).shiftKey)}/></label>;
@@ -160,9 +157,9 @@ function SelectionBar({ selection, onClear, onChanged, notify }: { selection: Re
   </div>;
 }
 
-/** One line per request: tick box, chevron, id (copy), state pill, source / waiting chips, scope and question. Click to open it in place. */
+/** One line per request: tick box, chevron, id (copy), state pill and its reason, source chip, scope and question. Click to open it in place. */
 function RequestRow({ request, open, picked, onPick, pack, onToggle, onCopy }: { request: Request; open: boolean; picked: boolean; onPick: (range: boolean) => void; pack: string; onToggle: () => void; onCopy: () => void }) {
-  const pill = rowPill(request); const Icon = pillIcon[pill.kind]; const source = sourceChip(request.source); const waiting = waitingChip(request); const running = runningChip(request); const scope = scopeOf(request);
+  const pill = rowPill(request); const Icon = pillIcon[pill.kind]; const source = sourceChip(request.source); const reason = reasonText(request); const scope = scopeOf(request);
   const replies = request.replies.length;
   const info = [stateMeta[request.state]?.label, pack, request.machine, relative(request.createdAt), replies && `${replies} repl${replies === 1 ? 'y' : 'ies'}`].filter(Boolean).join(' · ');
   return <div className="request-row" onClick={onToggle} title={info}>
@@ -170,9 +167,8 @@ function RequestRow({ request, open, picked, onPick, pack, onToggle, onCopy }: {
     <button type="button" className="row-chevron" aria-expanded={open} aria-label={open ? `Collapse ${request.id}` : `Expand ${request.id}`} onClick={(e) => { e.stopPropagation(); onToggle(); }}>{open ? <ChevronDown size={15}/> : <ChevronRight size={15}/>}</button>
     <span className="row-id-pill"><code>{request.id}</code><button type="button" title={`Copy ${request.id}`} aria-label={`Copy ${request.id}`} onClick={(e) => { e.stopPropagation(); onCopy(); }}><Copy size={12}/></button></span>
     <span className={`row-pill ${pill.tone}`}><Icon size={13}/>{pill.label}</span>
+    {reason && <span className="row-reason" title={reason}>{reason}</span>}
     {source && <span className="row-chip">{source}</span>}
-    {waiting && <span className="row-chip waiting-chip" title={request.waitingReason}>{waiting}</span>}
-    {running && <span className="row-chip running-chip">{running}</span>}
     <span className="row-question">{scope && <>{scope} — </>}{request.question}</span>
   </div>;
 }

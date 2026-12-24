@@ -301,7 +301,7 @@ app.get('/api/dashboard', asyncRoute(async (req, res) => {
   const all = await store.view(); const machine = typeof req.query.machine === 'string' && req.query.machine && req.query.machine !== 'all' ? req.query.machine : null;
   const rows = machine ? all.filter((r) => r.machine === machine || r.actionRecords.some((a) => a.machine === machine)) : all;
   const runs = await store.runs(); const machines = [...new Set([...all.map((r) => r.machine), ...runs.map((r) => r.producedBy)])].sort();
-  const states = Object.fromEntries(['waiting-ai', 'waiting-user', 'running', 'answered', 'closed'].map((s) => [s, rows.filter((r) => r.state === s).length]));
+  const states = Object.fromEntries(['waiting-ai', 'waiting-user', 'running', 'closed'].map((s) => [s, rows.filter((r) => r.state === s).length]));
   res.json({ filtered: machine, machines, total: rows.length, totalAllMachines: all.length, states, actionCount: rows.reduce((n, r) => n + r.actionRecords.length, 0), runCount: (machine ? runs.filter((r) => r.producedBy === machine) : runs).length });
 }));
 

@@ -2,14 +2,18 @@
 /** The parts of a request a row looks at. */
 type RowFacts = { state: string; archived?: boolean; closed?: boolean; waitingReason?: string };
 
-export type RowPill = { kind: 'answered' | 'open' | 'closed' | 'archived'; label: string; tone: string };
+/** The states of a request, by whose turn it is: the AI's, yours, nobody's while something runs, or finished. */
+export const stateMeta: Record<string, { label: string; tone: string }> = {
+  'waiting-ai': { label: 'Waiting for AI', tone: 'violet' }, 'waiting-user': { label: 'Waiting for you', tone: 'amber' },
+  running: { label: 'Running', tone: 'blue' }, closed: { label: 'Closed', tone: 'slate' },
+};
 
-/** Answered (green), Open (amber: waiting for the AI or for you, or running), Closed (blue), Archived (grey). */
+export type RowPill = { kind: 'waiting-ai' | 'waiting-user' | 'running' | 'closed' | 'archived'; label: string; tone: string };
+/** The state of the request, with the same name as its filter tab. Archived wins over the state. */
 export function rowPill(r: RowFacts): RowPill {
   if (r.archived) return { kind: 'archived', label: 'Archived', tone: 'slate' };
-  if (r.closed || r.state === 'closed') return { kind: 'closed', label: 'Closed', tone: 'blue' };
-  if (r.state === 'answered') return { kind: 'answered', label: 'Answered', tone: 'green' };
-  return { kind: 'open', label: 'Open', tone: 'amber' };
+  const kind = r.closed ? 'closed' : r.state as Exclude<RowPill['kind'], 'archived'>;
+  return { kind, ...stateMeta[kind] };
 }
 
 const SOURCES: Record<string, string> = {
@@ -19,11 +23,12 @@ const SOURCES: Record<string, string> = {
 /** Where the request came from, when it was not typed by hand. */
 export const sourceChip = (source: string): string | undefined => SOURCES[source];
 
-/** "Waiting for you", with the reason when it says more than that. Only while the request waits on the person. */
-export function waitingChip(r: RowFacts): string | undefined {
-  if (r.archived || r.closed || r.state !== 'waiting-user') return undefined;
-  const reason = (r.waitingReason || '').trim();
-  return reason && reason.toLowerCase() !== 'waiting for you' ? `Waiting for you · ${reason}` : 'Waiting for you';
+/** The reason beside the pill ("Action approval", "AI is answering", "by Didit"), when it says more than the pill does. */
+export function reasonText(r: RowFacts): string | undefined {
+  if (r.archived) return undefined;
+  const { kind, label } = rowPill(r); const reason = (r.waitingReason || '').trim();
+  if (!reason || reason.toLowerCase() === label.toLowerCase()) return undefined;
+  return kind === 'closed' ? reason.replace(/^Closed (?=by )/, '') : reason;
 }
 
 export type StatusVerb = 'close' | 'reopen' | 'archive' | 'restore';
@@ -54,13 +59,6 @@ export function stateTabs(requests: RowFacts[]): StateTab[] {
     { value: 'closed', label: 'Closed', count: n('closed') },
     { value: 'archived', label: 'Archived', count: requests.length - live.length },
   ];
-}
-
-/** "Running", with what is running: the AI answering or building, or an action on a GIS machine. */
-export function runningChip(r: RowFacts): string | undefined {
-  if (r.archived || r.closed || r.state !== 'running') return undefined;
-  const reason = (r.waitingReason || '').trim();
-  return reason ? `Running · ${reason}` : 'Running';
 }
 
 /** Expanded rows: opening one leaves the others as they are. */

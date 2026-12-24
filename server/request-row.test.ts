@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { canChange, togglePicked, rowPill, runningChip, showBackToTop, sourceChip, stateTabs, toggleExpanded, waitingChip } from '../src/request-row.js';
+import { canChange, togglePicked, reasonText, rowPill, showBackToTop, sourceChip, stateTabs, toggleExpanded } from '../src/request-row.js';
 import { statusRefusal } from './store.js';
 
 describe('selecting several requests', () => {
@@ -23,11 +23,10 @@ describe('selecting several requests', () => {
 });
 
 describe('request list row', () => {
-  it('shows Answered, Open, Closed and Archived pills', () => {
-    expect(rowPill({ state: 'answered' })).toMatchObject({ kind: 'answered', label: 'Answered', tone: 'green' });
-    for (const state of ['waiting-ai', 'waiting-user', 'running']) expect(rowPill({ state })).toMatchObject({ kind: 'open', label: 'Open', tone: 'amber' });
-    expect(rowPill({ state: 'closed', closed: true })).toMatchObject({ kind: 'closed', label: 'Closed', tone: 'blue' });
-    expect(rowPill({ state: 'answered', closed: true })).toMatchObject({ kind: 'closed' });
+  it('shows the state itself as the pill, named as on its filter tab', () => {
+    const tabs = Object.fromEntries(stateTabs([]).map((t) => [t.value, t.label]));
+    for (const [state, tone] of [['waiting-ai', 'violet'], ['waiting-user', 'amber'], ['running', 'blue'], ['closed', 'slate']]) expect(rowPill({ state })).toEqual({ kind: state, label: tabs[state], tone });
+    expect(rowPill({ state: 'waiting-user', closed: true })).toMatchObject({ kind: 'closed' });
     expect(rowPill({ state: 'closed', closed: true, archived: true })).toMatchObject({ kind: 'archived', label: 'Archived', tone: 'slate' });
   });
 
@@ -37,23 +36,20 @@ describe('request list row', () => {
     expect(sourceChip('manual')).toBeUndefined();
   });
 
-  it('shows "Waiting for you" with its reason only while the request waits on the person', () => {
-    expect(waitingChip({ state: 'waiting-user', waitingReason: 'run CR-0144 done: result to read' })).toBe('Waiting for you · run CR-0144 done: result to read');
-    expect(waitingChip({ state: 'waiting-user', waitingReason: 'Waiting for you' })).toBe('Waiting for you');
-    expect(waitingChip({ state: 'waiting-user', waitingReason: '' })).toBe('Waiting for you');
-    expect(waitingChip({ state: 'waiting-ai', waitingReason: 'New request' })).toBeUndefined();
-    expect(waitingChip({ state: 'waiting-user', waitingReason: 'x', archived: true })).toBeUndefined();
+  it('gives the reason beside the pill, without repeating the pill', () => {
+    expect(reasonText({ state: 'waiting-user', waitingReason: 'Action approval' })).toBe('Action approval');
+    expect(reasonText({ state: 'waiting-ai', waitingReason: 'New request' })).toBe('New request');
+    expect(reasonText({ state: 'running', waitingReason: 'AI is answering' })).toBe('AI is answering');
+    expect(reasonText({ state: 'closed', closed: true, waitingReason: 'Closed by Didit' })).toBe('by Didit');
+    expect(reasonText({ state: 'waiting-user', waitingReason: 'Waiting for you' })).toBeUndefined();
+    expect(reasonText({ state: 'waiting-user', waitingReason: '' })).toBeUndefined();
+    expect(reasonText({ state: 'closed', waitingReason: 'Archived', archived: true })).toBeUndefined();
   });
 
   it('offers the state filter as tabs with counts, archived counted only under Archived', () => {
-    const tabs = stateTabs([{ state: 'waiting-user' }, { state: 'waiting-user' }, { state: 'answered' }, { state: 'closed', closed: true, archived: true }]);
+    const tabs = stateTabs([{ state: 'waiting-user' }, { state: 'waiting-user' }, { state: 'waiting-ai' }, { state: 'closed', closed: true, archived: true }]);
     expect(tabs.map((t) => t.value)).toEqual(['all', 'waiting-ai', 'waiting-user', 'running', 'closed', 'archived']);
-    expect(Object.fromEntries(tabs.map((t) => [t.value, t.count]))).toEqual({ all: 3, 'waiting-ai': 0, 'waiting-user': 2, running: 0, closed: 0, archived: 1 });
-  });
-
-  it('shows what is running, for the AI and for actions', () => {
-    expect(runningChip({ state: 'running', waitingReason: 'AI is answering' })).toBe('Running · AI is answering');
-    expect(runningChip({ state: 'waiting-ai', waitingReason: 'New request' })).toBeUndefined();
+    expect(Object.fromEntries(tabs.map((t) => [t.value, t.count]))).toEqual({ all: 3, 'waiting-ai': 1, 'waiting-user': 2, running: 0, closed: 0, archived: 1 });
   });
 
   it('opens and closes rows independently', () => {
