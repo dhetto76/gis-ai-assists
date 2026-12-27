@@ -13,6 +13,8 @@ export const api = {
   uploadAttachment: (name: string, dataUrl: string) => json<{ name: string }>('/api/attachments', { method: 'POST', body: JSON.stringify({ name, dataUrl }) }),
   checkUpdate: () => json<UpdateCheck>('/api/update/check', { method: 'POST', body: '{}' }),
   install: (version: string) => json<{ from: string; to: string }>('/api/update', { method: 'POST', body: JSON.stringify({ version }) }),
+  /** Shows a file or folder in Windows Explorer on the machine the app runs on. */
+  openPath: (path: string) => json<{ path: string; folder: boolean }>('/api/open-path', { method: 'POST', body: JSON.stringify({ path }) }),
   allowedFolders: () => json<AllowedFolders>('/api/allowed-folders'),
   allowFolder: (path: string, confirmation: string) => json<AllowedFolders>('/api/allowed-folders', { method: 'POST', body: JSON.stringify({ path, confirmation }) }),
   removeFolder: (path: string) => json<AllowedFolders>('/api/allowed-folders/remove', { method: 'POST', body: JSON.stringify({ path }) }),

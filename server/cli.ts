@@ -45,7 +45,7 @@ async function main() {
     const input = JSON.parse(await readFile(arg, 'utf8'));
     if (!input.sections) throw new Error('New replies must use { sections: { conclusion, ... } }; free-text replies are no longer accepted.');
     const view = await store.view(); const request = view.find((r) => r.uid === input.to || r.id === input.to); if (!request) throw new Error(`Request ${input.to} not found`);
-    const reply = ReplySchema.parse({ uid: randomUUID(), via: 'ai', by: 'AI Assist', at: new Date().toISOString(), machine: config.machine, version: config.version, ...input, to: request.uid });
+    const reply = ReplySchema.parse({ uid: randomUUID(), by: 'AI Assist', at: new Date().toISOString(), machine: config.machine, version: config.version, ...input, via: 'ai', to: request.uid });
     const { errors, warnings } = lintNewReply(reply.sections, { askerConfirmedFix: input.askerConfirmedFix === true });
     const known = new Set([...request.replies.flatMap((r) => r.actions.map((a) => a.aid)), ...reply.actions.map((a) => a.aid)]);
     const existing = new Set(request.replies.flatMap((r) => r.actions.map((a) => a.aid)));

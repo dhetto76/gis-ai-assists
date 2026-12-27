@@ -116,14 +116,29 @@ describe('the per-request auto-approve cap', () => {
 
   it('never holds back script-file writes, nor counts them; everything else still waits at the cap', () => {
     const act = (aid: string, tool: string, path?: string) => ({ type: 'run', aid, tool, parameters: path ? { path } : {} }) as unknown as Extract<Action, { type: 'run' }>;
-    const auto = (aid: string) => ({ actionAid: aid, state: 'approved', approval: 'auto' }) as ActionRecord;
+    const auto = (aid: string) => ({ actionAid: aid, state: 'approved', approval: 'auto', at: '2026-12-24T01:00:00.000Z' }) as ActionRecord;
     const js = act('A3', 'fs.write', 'C:\\a\\x.js'); const csv = act('A4', 'fs.write', 'C:\\a\\x.csv'); const py = act('A5', 'py.run');
     const all = [act('A1', 'fs.read'), act('A2', 'fs.read'), js, csv, py]; const on = { scriptWrites: true };
     const full = [auto('A1'), auto('A2')];
-    expect(heldByCap(on, js, all, full, 2)).toBe(false);
-    expect(heldByCap(on, csv, all, full, 2)).toBe(true);
-    expect(heldByCap(on, py, all, full, 2)).toBe(true);
-    expect(heldByCap(on, py, all, [auto('A1'), auto('A3')], 2)).toBe(false); // A3 is a script write: not counted
-    expect(heldByCap({ scriptWrites: false }, js, all, full, 2)).toBe(true);
+    expect(heldByCap(on, js, all, full, [], 2)).toBe(false);
+    expect(heldByCap(on, csv, all, full, [], 2)).toBe(true);
+    expect(heldByCap(on, py, all, full, [], 2)).toBe(true);
+    expect(heldByCap(on, py, all, [auto('A1'), auto('A3')], [], 2)).toBe(false); // A3 is a script write: not counted
+    expect(heldByCap({ scriptWrites: false }, js, all, full, [], 2)).toBe(true);
+  });
+
+  it('starts counting again when a person sends a follow-up or approves by hand, not when the AI replies', () => {
+    const t = (n: number) => `2026-12-24T0${n}:00:00.000Z`;
+    const rec = (aid: string, approval: 'manual' | 'auto', n: number) => ({ actionAid: aid, state: 'approved', approval, at: t(n) }) as ActionRecord;
+    const py = { type: 'run', aid: 'A9', tool: 'py.run', parameters: {} } as unknown as Extract<Action, { type: 'run' }>;
+    const held = (records: ActionRecord[], replies: { via: 'ai' | 'person'; at: string }[] = []) => heldByCap({ scriptWrites: true }, py, [py], records, replies, 2);
+    const full = [rec('A1', 'auto', 1), rec('A2', 'auto', 2)];
+    expect(held(full)).toBe(true);
+    expect(held(full, [{ via: 'ai', at: t(3) }])).toBe(true);
+    expect(held(full, [{ via: 'person', at: t(3) }])).toBe(false);
+    expect(held(full, [{ via: 'person', at: t(0) }])).toBe(true);
+    expect(held([...full, rec('A3', 'manual', 3)])).toBe(false);
+    expect(held([...full, rec('A3', 'manual', 3), rec('A4', 'auto', 4), rec('A5', 'auto', 5)])).toBe(true); // the limit still bites
+    expect(held([...full, { ...rec('A3', 'manual', 3), state: 'rejected' } as ActionRecord])).toBe(true);
   });
 });

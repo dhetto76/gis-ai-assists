@@ -21,6 +21,7 @@ import { defaultConnection, parseConnection, withDefaultConnection } from './def
 import { connectionStatus } from './connection-status.js';
 import { allowedFolders, isInside, isLocalUi, localDrives } from './allowed-folders.js';
 import { autoApprove } from './auto-approve.js';
+import { openInExplorer } from './open-path.js';
 import { checkScreenshots, saveScreenshot, screenshotPath, SCREENSHOT_NAME } from './screenshots.js';
 import { ATTACHMENT_NAME, attachmentPath, checkAttachments, saveAttachment } from './attachments.js';
 
@@ -104,7 +105,7 @@ function hostStatus() {
 const restartAfterUpdate = (version: string) => setTimeout(() => void (async () => { if (config.gitSync.enabled) { clearTimeout(syncTimer); await runSync().catch(() => undefined); } await restartApp(`Updated to ${version}.`); })(), 500);
 /** Why the default connection does not open, when that is known. */
 const connectionProblem = () => { const c = defaultConnection.current(); const check = c && connectionStatus.get(c); return check && !check.ok ? check.message : undefined; };
-app.get('/api/health', asyncRoute(async (_req, res) => res.json({ ok: true, release: await availableRelease(), version: config.version, machine: config.machine, user: config.user, relay: config.relay.enabled ? 'connected' : 'fallback', host: hostStatus(), updateCheck: lastCheck, autoApprove: autoApprove.current(),allowedFolders: allowedFolders.effective().length, defaultConnection: defaultConnection.current(), connectionProblem: connectionProblem(), sync: { enabled: config.gitSync.enabled, ...lastSync } })));
+app.get('/api/health', asyncRoute(async (req, res) => res.json({ ok: true, canOpenPaths: process.platform === 'win32' && isLocalUi(req), release: await availableRelease(), version: config.version, machine: config.machine, user: config.user, relay: config.relay.enabled ? 'connected' : 'fallback', host: hostStatus(), updateCheck: lastCheck, autoApprove: autoApprove.current(),allowedFolders: allowedFolders.effective().length, defaultConnection: defaultConnection.current(), connectionProblem: connectionProblem(), sync: { enabled: config.gitSync.enabled, ...lastSync } })));
 
 /** Installs a release from the 'Update available' banner or Settings › Updates, after a person confirms it. */
 app.post('/api/update', asyncRoute(async (req, res) => {
@@ -118,6 +119,11 @@ app.post('/api/update', asyncRoute(async (req, res) => {
  */
 const foldersView = async (req: express.Request) => ({ ...allowedFolders.state(), drives: await localDrives(), canEdit: isLocalUi(req), machine: config.machine });
 const localOnly = (req: express.Request, res: express.Response, what = 'Allowed folders') => { if (isLocalUi(req)) return true; res.status(403).json({ error: `${what} can be changed only in the app on ${config.machine} itself (http://localhost:${config.port}).` }); return false; };
+/** A file or folder path clicked in the page: shown in Windows Explorer here, so only for the app opened on this machine itself. */
+app.post('/api/open-path', asyncRoute(async (req, res) => {
+  if (!isLocalUi(req)) return res.status(403).json({ error: `Files open only in the app on ${config.machine} itself (http://localhost:${config.port}).` });
+  res.json(await openInExplorer(String(req.body.path ?? '')));
+}));
 app.get('/api/allowed-folders', asyncRoute(async (req, res) => res.json(await foldersView(req))));
 app.post('/api/allowed-folders', asyncRoute(async (req, res) => {
   if (!localOnly(req, res)) return;

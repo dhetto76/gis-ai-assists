@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Activity, Archive, ArrowUp, ArchiveRestore, Bot, Check, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, Clock3, Copy, CornerDownRight, Database, Filter, Lock, FolderOpen, HardDrive, Layers3, LockOpen, Map, MessageSquarePlus, Play, Radio, RefreshCw, RotateCcw, Search, Send, Settings, ShieldCheck, Sparkles, UserRound, X } from 'lucide-react';
 import { api } from './api';
 import type { Action, ActionRecord, AllowedFolders, Health, Pack, Release, Reply, Request, Tool } from './types';
@@ -8,6 +8,7 @@ import { AttachButton, AttachmentTray, SentFiles, SentPictures, useAttachments }
 import { retryFrom, startTarget } from './approve-target';
 import { findSimilar } from './similar-requests';
 import { findLinks } from './find-links';
+import { findPaths } from './find-paths';
 import { SettingsPanel, type SectionId } from './settings';
 import { showOnTab } from './tab-status';
 import { canChange, reasonText, rowPill, showBackToTop, sourceChip, stateMeta, stateTabs, toggleExpanded, togglePicked, type StatusVerb } from './request-row';
@@ -24,15 +25,20 @@ type Flash = { requestUid: string; replyUid: string; nonce: number };
 /** A question typed as a new request, carried into the reply box of the thread that already covers it. */
 type Draft = { requestUid: string; text: string; files: File[] };
 
+/** Opens a path in Windows Explorer; undefined when this page is not on the app's own machine. */
+const OpenPath = createContext<((path: string) => void) | undefined>(undefined);
+
 export function App() {
   const now = useNow(); const [stored, setRequests] = useState<Request[]>([]); const [packs, setPacks] = useState<Pack[]>([]); const [health, setHealth] = useState<Health>({ version: '', machine: '', user: '', relay: '', autoApprove: { enabled: false, tools: [] } });
   /** The stored requests, with the ones the AI host is working on now shown as Running. */
   const requests = useMemo(() => stored.map((r) => withHostWork(r, health.host)), [stored, health.host]);
   /** Rows opened in place (by uid). Kept across refreshes; several may be open at once. */
   const [expanded, setExpanded] = useState<string[]>([]); const [creating, setCreating] = useState(false); const [query, setQuery] = useState(''); const [stateFilter, setStateFilter] = useState('all'); const [machineFilter, setMachineFilter] = useState('all');
-  const [loading, setLoading] = useState(true); const [toast, setToast] = useState(''); const [flash, setFlash] = useState<Flash>(); const [draft, setDraft] = useState<Draft>(); const draftUsed = useCallback(() => setDraft(undefined), []); const [settings, setSettings] = useState<SectionId>();
+  const [loading, setLoading] = useState(true); const [toast, setToast] = useState(''); const [toastBad, setToastBad] = useState(false); const [flash, setFlash] = useState<Flash>(); const [draft, setDraft] = useState<Draft>(); const draftUsed = useCallback(() => setDraft(undefined), []); const [settings, setSettings] = useState<SectionId>();
   const toastTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const notify = useCallback((m: string) => { clearTimeout(toastTimer.current); setToast(m); toastTimer.current = setTimeout(() => setToast(''), 2600); }, []);
+  const notify = useCallback((m: string, bad = false) => { clearTimeout(toastTimer.current); setToast(m); setToastBad(bad); toastTimer.current = setTimeout(() => setToast(''), bad ? 7000 : 2600); }, []);
+  /** Shows a clicked file or folder in Windows Explorer. Only in the app on the machine itself: elsewhere paths stay plain text. */
+  const openPath = useMemo(() => health.canOpenPaths ? (path: string) => void api.openPath(path).then(({ folder }) => notify(folder ? 'Folder opened in Windows Explorer' : 'File shown in Windows Explorer')).catch((e) => notify(e instanceof Error ? e.message : 'Could not open Windows Explorer', true)) : undefined, [health.canOpenPaths, notify]);
   /** The app version this page was loaded from. When the app comes back on another version (an update), the page reloads. */
   const pageVersion = useRef('');
   const refresh = useCallback(async () => { try { const [r, p, h] = await Promise.all([api.requests(), api.packs(), api.health()]);
@@ -80,7 +86,7 @@ export function App() {
   // Restoring or reopening moves a request to another tab; while a draft waits for it, the list follows so the thread stays in view.
   useEffect(() => { const r = draft && requests.find((x) => x.uid === draft.requestUid); if (r && !inTab(r, stateFilter)) setStateFilter(r.archived ? 'archived' : 'all'); }, [draft, requests, stateFilter]);
 
-  return <div className="shell">
+  return <OpenPath.Provider value={openPath}><div className="shell">
     <aside className="sidebar">
       <div className="brand"><div className="brandmark"><Map size={20}/></div><div><strong>GIS AI</strong><span>ASSIST</span></div></div>
       <button className="new-button" onClick={() => setCreating(true)}><MessageSquarePlus size={18}/> New request <kbd>N</kbd></button>
@@ -113,8 +119,8 @@ export function App() {
         </div>
       </section>
     </main>
-    {creating && <NewRequest packs={packs} requests={requests} onContinue={continueIn} connection={health.defaultConnection} onClose={() => setCreating(false)} onCreated={() => { setCreating(false); void refresh(); }}/>} {settings && <SettingsPanel machine={health.machine} initial={settings} onClose={() => { setSettings(undefined); void refresh(); }} notify={notify}/>} {toast && <div className="toast"><Check size={17}/>{toast}</div>}
-  </div>;
+    {creating && <NewRequest packs={packs} requests={requests} onContinue={continueIn} connection={health.defaultConnection} onClose={() => setCreating(false)} onCreated={() => { setCreating(false); void refresh(); }}/>} {settings && <SettingsPanel machine={health.machine} initial={settings} onClose={() => { setSettings(undefined); void refresh(); }} notify={notify}/>} {toast && <div className="toast" role="status">{toastBad ? <CircleAlert size={17}/> : <Check size={17}/>}{toast}</div>}
+  </div></OpenPath.Provider>;
 }
 
 function Empty({ text }: { text: string }) { return <div className="empty"><Sparkles size={24}/><p>{text}</p></div>; }
@@ -191,10 +197,10 @@ function RequestDetail({ request, pack, tools, flash, draft, onDraftUsed, onClos
     <div className="detail-head"><button className="back" onClick={onClose}><ChevronLeft size={18}/></button><div><div className="eyebrow"><code>{request.id}</code><ScopeTag value={scopeOf(request)}/><span>·</span><span>{pack?.name}</span></div><h2 title={request.question}>{request.question}</h2></div>
       <div className="head-side"><span className={`badge ${stateMeta[request.state]?.tone}`}><i/>{request.archived ? 'Archived' : stateMeta[request.state]?.label}</span>{open && latest && <button className="last-reply" onClick={() => scrollToReply(latest.uid)}><CornerDownRight size={13}/> Last reply</button>}</div></div>
     <RequestControls request={request} notify={notify}/>
-    <div className="detail-scroll"><section className="context-card"><div className="section-title"><Layers3 size={17}/><h3>Captured context</h3><span>{categoryOf(request) === 'gis' ? `GIS data · ${request.source.replace('-', ' ')}` : 'General'}</span></div><div className="context-grid"><KeyValue label="Workspace" value={String(request.snapshot.workspace || 'Not supplied')}/><KeyValue label="Version" value={String(request.snapshot.version || 'Not supplied')}/><KeyValue label="Dataset" value={String(request.snapshot.dataset || 'General request')}/><KeyValue label="Requested by" value={`${request.createdBy} · ${request.machine}`}/></div></section>
-      <div className="timeline"><div className="timeline-item user"><div className="timeline-dot">{request.createdBy.slice(0,1)}</div><div className="message"><div className="message-meta"><b>{request.createdBy}</b><span>{formatDate(request.createdAt)}</span></div><p>{request.question}</p><SentPictures names={request.screenshots}/><SentFiles files={request.files}/></div></div>
+    <div className="detail-scroll"><section className="context-card"><div className="section-title"><Layers3 size={17}/><h3>Captured context</h3><span>{categoryOf(request) === 'gis' ? `GIS data · ${request.source.replace('-', ' ')}` : 'General'}</span></div><div className="context-grid"><KeyValue label="Workspace" value={<Paths text={String(request.snapshot.workspace || 'Not supplied')}/>}/><KeyValue label="Version" value={String(request.snapshot.version || 'Not supplied')}/><KeyValue label="Dataset" value={<Paths text={String(request.snapshot.dataset || 'General request')}/>}/><KeyValue label="Requested by" value={`${request.createdBy} · ${request.machine}`}/></div></section>
+      <div className="timeline"><div className="timeline-item user"><div className="timeline-dot">{request.createdBy.slice(0,1)}</div><div className="message"><div className="message-meta"><b>{request.createdBy}</b><span>{formatDate(request.createdAt)}</span></div><p><Linked text={request.question}/></p><SentPictures names={request.screenshots}/><SentFiles files={request.files}/></div></div>
         {request.replies.map((reply) => reply.via === 'person'
-          ? <div id={`reply-${reply.uid}`} className="timeline-item user" key={reply.uid}><div className="timeline-dot">{reply.by.slice(0,1)}</div><div className="message follow-up"><div className="message-meta"><b>{reply.by}</b><span>{formatDate(reply.at)} · follow-up</span></div>{(reply.message || !(reply.screenshots?.length || reply.files?.length)) && <p>{reply.message || reply.sections.conclusion}</p>}<SentPictures names={reply.screenshots}/><SentFiles files={reply.files}/></div></div>
+          ? <div id={`reply-${reply.uid}`} className="timeline-item user" key={reply.uid}><div className="timeline-dot">{reply.by.slice(0,1)}</div><div className="message follow-up"><div className="message-meta"><b>{reply.by}</b><span>{formatDate(reply.at)} · follow-up</span></div>{(reply.message || !(reply.screenshots?.length || reply.files?.length)) && <p><Linked text={reply.message || reply.sections.conclusion}/></p>}<SentPictures names={reply.screenshots}/><SentFiles files={reply.files}/></div></div>
           : <div id={`reply-${reply.uid}`} className={`timeline-item ai ${flashing === reply.uid ? 'flash' : ''}`} key={reply.uid}><div className="timeline-dot"><Bot size={17}/></div><div className="message ai-message"><div className="message-meta"><b>AI Assist</b><span>{formatDate(reply.at)} · v{reply.version}{reply.format === 'legacy' ? ' · earlier format' : ''}</span></div><ReplyView reply={reply}/>{reply.actions.map((action) => <ActionCard key={action.aid} request={request} action={action} tool={tools.find((t) => t.name === action.tool)} notify={notify} here={here}/>)}</div></div>)}
         {open && (!latest || awaitingAi || request.aiWorking) && <div className="thinking"><span className="thinking-orb"><Bot size={17}/></span><div><b>{hostLine(here.host, here.sync, request.id, now).title}</b><p>{hostLine(here.host, here.sync, request.id, now).detail}</p></div><span className="dots"><i/><i/><i/></span></div>}</div></div>
     {open && <FollowUp request={request} notify={notify} draft={draft} onDraftUsed={onDraftUsed}/>}
@@ -260,8 +266,13 @@ function FollowUp({ request, notify, draft, onDraftUsed }: { request: Request; n
 }
 
 function Section({ title, tone, children }: { title: string; tone?: string; children: React.ReactNode }) { return <section className={`reply-section ${tone || ''}`}><h4>{title}</h4>{children}</section>; }
-/** Text from the AI or a run, with its web addresses clickable. They open in a new tab. `code` is for JSON and scripts. */
-function Linked({ text, code }: { text: string; code?: boolean }) { return <>{findLinks(text, !code).map((part, i) => part.href ? <a key={i} className="text-link" href={part.href} title={part.href} target="_blank" rel="noopener noreferrer">{part.text}</a> : part.text)}</>; }
+/** Text with its file and folder paths clickable: the folder part opens in Windows Explorer, the file part is selected there. */
+function Paths({ text }: { text: string }) {
+  const open = useContext(OpenPath); if (!open) return <>{text}</>;
+  return <>{findPaths(text).map((part, i) => { const path = part.path; return path ? <a key={i} className="text-link" href="#" role="button" title={`Show in Windows Explorer: ${path}`} onClick={(e) => { e.preventDefault(); open(path); }}>{part.text}</a> : part.text; })}</>;
+}
+/** Text with its web addresses (open in a new tab) and file paths (open in Windows Explorer) clickable. `code` is for JSON and scripts. */
+function Linked({ text, code }: { text: string; code?: boolean }) { return <>{findLinks(text, !code).map((part, i) => part.href ? <a key={i} className="text-link" href={part.href} title={part.href} target="_blank" rel="noopener noreferrer">{part.text}</a> : <Paths key={i} text={part.text}/>)}</>; }
 function ReplyView({ reply }: { reply: Reply }) {
   const s = reply.sections;
   return <div className="reply-body">
@@ -302,7 +313,7 @@ function ActionCard({ request, action, tool, notify, here }: { request: Request;
     <div className="action-head"><div className="action-icon"><Activity size={18}/></div><div><small>{action.aid} · PROPOSED {action.mode.toUpperCase()} ACTION</small><b>{action.type === 'run' ? action.tool : `Update to ${action.version}`}</b></div>{record && <span className={`record-state ${record.state}`}>{record.connectionProblem ? 'connection problem' : retry ? 'transient error' : record.state}</span>}</div>
     <p><Linked text={action.scope}/></p>
     {action.type === 'run' && <ActionParameters action={action} tool={tool}/>}
-    <div className="action-meta"><span>Target <b>{action.targetMachine}</b></span><span>Requires <b>v{action.requiresVersion}</b></span>{action.dependsOn && <span>Depends on <b>{action.dependsOn}</b></span>}{named && <span>For <b>{named}{action.version ? ` @ ${action.version}` : ''}</b></span>}</div>
+    <div className="action-meta"><span>Target <b>{action.targetMachine}</b></span><span>Requires <b>v{action.requiresVersion}</b></span>{action.dependsOn && <span>Depends on <b>{action.dependsOn}</b></span>}{named && <span>For <b><Paths text={named}/>{action.version ? ` @ ${action.version}` : ''}</b></span>}</div>
     {record && <RecordDetail record={record} scopeTag={scopeOf(request)}/>}
     {verdict && <div className={`verdict ${verdict.isEvidence ? 'ok' : 'bad'}`}><b>{verdict.isEvidence ? 'Usable as evidence' : 'Not evidence'}</b>{verdict.checks.map((c) => <span key={c.name} className={c.ok ? 'ok' : 'bad'} title={c.detail}>{c.ok ? '✓' : '✗'} {c.name}{c.ok ? '' : `: ${c.detail}`}</span>)}</div>}
     {canAct && noFolders && <div className="folder-warning"><CircleAlert size={15}/><p><b>No folders are allowed on {here.machine} yet,</b> so this action will be refused. Approving does not allow a folder. Add the drive or folder it needs first.</p><button type="button" onClick={here.openFolders}><FolderOpen size={14}/> Settings › Allowed folders</button></div>}
@@ -325,7 +336,7 @@ function RecordDetail({ record, scopeTag }: { record: ActionRecord; scopeTag?: s
   const name = record.runName || (record.runTag ? (scopeTag ? `${record.runTag} · ${scopeTag}` : record.runTag) : undefined);
   return <div className="record-detail">
     {name && <span>Run <b>{name}</b></span>}
-    {record.workspace && record.workspace !== '-' && <span>On <b>{record.workspace} @ {record.version}</b></span>}
+    {record.workspace && record.workspace !== '-' && <span>On <b><Paths text={record.workspace}/> @ {record.version}</b></span>}
     {record.approval && <span>{record.approval === 'auto' ? 'Auto-approved' : 'Approved by hand'}</span>}
     {record.loadedCounts && <span className="counts">Loaded {Object.entries(record.loadedCounts).map(([e, n]) => <b key={e} className={n === 0 ? 'zero' : ''}>{e} {n}</b>)}</span>}
     {record.note && <p><Linked text={record.note}/></p>}

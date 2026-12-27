@@ -7,7 +7,7 @@ import { connectionStatus } from './connection-status.js';
 import { publish } from './relay.js';
 import { publishRuns } from './runs.js';
 import { store, type RequestView } from './store.js';
-import type { Action, ActionRecord, ExecTarget } from './model.js';
+import type { Action, ActionRecord, ExecTarget, Reply } from './model.js';
 
 type Approval = { approval: 'manual' | 'auto'; workspaceSource: ActionRecord['workspaceSource'] | 'default-connection' };
 const busy = new Set<string>();
@@ -63,14 +63,19 @@ export async function cancelDependents(requestUid: string) {
 
 /** Actions on one request that started without a click (BRD FR-46: the per-request cap bounds the AI's loop). */
 export const autoApprovedCount = (records: ActionRecord[]) => new Set(records.filter((r) => r.state === 'approved' && r.approval === 'auto').map((r) => r.actionAid)).size;
+/** When a person last stepped in on this request: a follow-up they sent, or an action they approved by hand. */
+export const lastPersonStep = (replies: Pick<Reply, 'via' | 'at'>[], records: ActionRecord[]) =>
+  [...replies.filter((r) => r.via === 'person'), ...records.filter((r) => r.state === 'approved' && r.approval === 'manual')].map((r) => r.at).sort().at(-1) ?? '';
 /**
- * Whether the per-request cap holds this action back for a person. Script-file writes a machine lets through neither
+ * Whether the per-request cap holds this action back for a person. It bounds how far the AI goes unattended, so only
+ * actions auto-approved since a person last stepped in (lastPersonStep) count, not the request's whole life. Script-file writes a machine lets through neither
  * wait for the cap nor use it up: they run nothing and the original is backed up. Running a script still counts.
  */
-export function heldByCap(settings: { scriptWrites: boolean }, action: Extract<Action, { type: 'run' }>, actions: Action[], records: ActionRecord[], max: number) {
+export function heldByCap(settings: { scriptWrites: boolean }, action: Extract<Action, { type: 'run' }>, actions: Action[], records: ActionRecord[], replies: Pick<Reply, 'via' | 'at'>[], max: number) {
   if (isAutoScriptWrite(settings, action)) return false;
   const scripts = new Set(actions.filter((a) => a.type === 'run' && isAutoScriptWrite(settings, a)).map((a) => a.aid));
-  return autoApprovedCount(records.filter((r) => !scripts.has(r.actionAid))) >= max;
+  const since = lastPersonStep(replies, records);
+  return autoApprovedCount(records.filter((r) => r.at > since && !scripts.has(r.actionAid))) >= max;
 }
 
 /**
@@ -88,8 +93,8 @@ export async function autoApproveSweep(notify: () => void, log: (line: string) =
       const key = `${request.uid}/${action.aid}`; if (tried.has(key)) continue;
       if (request.actionRecords.some((r) => r.actionAid === action.aid)) continue; // auto never retries; a person does
       if (startBlocker(action, request.actionRecords)) continue;
-      const cap = heldByCap(settings, action, allActions(request), request.actionRecords, config.autoApprove.maxPerRequest);
-      if (cap) { tried.add(key); log(`Auto-approve ${request.id}/${action.aid}: ${config.autoApprove.maxPerRequest} actions were already auto-approved on this request; waiting for a person.`); continue; }
+      const cap = heldByCap(settings, action, allActions(request), request.actionRecords, request.replies, config.autoApprove.maxPerRequest);
+      if (cap) { tried.add(key); log(`Auto-approve ${request.id}/${action.aid}: ${config.autoApprove.maxPerRequest} actions ran by themselves on this request since a person last stepped in; waiting for a person.`); continue; }
       const resolved = needsWorkspace(action) ? resolveAutoTarget(allRecords, request.uid, config.machine, config.user, request.snapshot, { workspace: action.workspace, version: action.version }, defaultConnection.current()) : { target: FILES_TARGET, source: 'chosen' as const };
       tried.add(key);
       if (!resolved.target) { log(`Auto-approve ${request.id}/${action.aid}: ${resolved.reason}`); continue; }
