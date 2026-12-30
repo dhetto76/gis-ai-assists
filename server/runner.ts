@@ -87,7 +87,7 @@ export function heldByCap(settings: { scriptWrites: boolean }, action: Extract<A
 export async function autoApproveSweep(notify: () => void, log: (line: string) => void = console.log, tried = new Set<string>()): Promise<void> {
   const settings = autoApprove.current(); if (!settings.enabled) return;
   const view = await store.view(); const allRecords = view.flatMap((r) => r.actionRecords);
-  for (const request of view.filter((r) => r.state === 'waiting-user' || r.state === 'waiting-ai')) {
+  for (const request of view.filter((r) => r.state === 'waiting-user' || r.state === 'waiting-ai' || r.preparingUntil)) {
     for (const action of allActions(request)) {
       if (action.targetMachine !== config.machine || action.type !== 'run' || !coveredByAutoApprove(settings, action)) continue;
       const key = `${request.uid}/${action.aid}`; if (tried.has(key)) continue;

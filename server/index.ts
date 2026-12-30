@@ -4,7 +4,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { config } from './config.js';
 import { STATUS_CHANGES, statusRefusal, store, type RequestView, type StatusVerb } from './store.js';
-import { packs, findPack } from './packs.js';
+import { packs, findPack, packForRequest } from './packs.js';
 import { scrubSecrets } from './security.js';
 import { idleLimit, publish, subscribe, type HostSignal, type SignalDetail } from './relay.js';
 import { actionRecord } from './actions.js';
@@ -14,7 +14,8 @@ import { publishRuns } from './runs.js';
 import { syncData } from './git-sync.js';
 import { appLockPath, takeLock } from './instance-lock.js';
 import { readFileSync, unlinkSync } from 'node:fs';
-import { categorize, ReplySchema, RequestSchema, RequestStatusSchema, type Action, type Release } from './model.js';
+import { categorize, ReplySchema, RequestSchema, RequestStatusSchema, subCategoryFor, type Action, type Release } from './model.js';
+import { GIS_SUB_CATEGORIES } from '../src/sub-categories.js';
 import { installRelease, latestTagRelease, restartApp } from './self-update.js';
 import { isEnterpriseWrite, versionAtLeast } from './actions.js';
 import { defaultConnection, parseConnection, withDefaultConnection } from './default-connection.js';
@@ -208,12 +209,14 @@ app.get('/api/requests', asyncRoute(async (_req, res) => res.json(await store.vi
 app.get('/api/events', (req, res) => { res.set({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' }); res.flushHeaders(); res.write(`event: ready\ndata: {}\n\n`); clients.add(res); req.on('close', () => clients.delete(res)); });
 
 app.post('/api/requests', asyncRoute(async (req, res) => {
-  const pack = findPack(String(req.body.pack)); if (!pack) return res.status(400).json({ error: 'Unknown domain pack' });
+  const pack = packForRequest(req.body.pack); if (!pack) return res.status(400).json({ error: 'Unknown domain pack' });
   let chosen: ReturnType<typeof categorize>;
   try { chosen = categorize(req.body.category ?? req.body.snapshot?.category, req.body.source, req.body.snapshot || {}); } catch { return res.status(400).json({ error: 'Category must be general or gis' }); }
+  let subCategory: string | undefined;
+  try { subCategory = subCategoryFor(chosen.snapshot.category, req.body.subCategory); } catch { return res.status(400).json({ error: `Sub category must be one of: ${GIS_SUB_CATEGORIES.join('; ')}` }); }
   const now = new Date().toISOString(); const captured = await adapter.capture(chosen.source, withDefaultConnection(chosen.snapshot));
   const scopeTag = String(req.body.scopeTag || '').trim() || undefined; const screenshots = await checkScreenshots(req.body.screenshots); const files = await checkAttachments(req.body.files);
-  const record = RequestSchema.parse({ id: await store.nextId('AI'), uid: randomUUID(), pack: pack.id, source: chosen.source, question: req.body.question, scopeTag,
+  const record = RequestSchema.parse({ id: await store.nextId('AI'), uid: randomUUID(), pack: pack.id, source: chosen.source, question: req.body.question, scopeTag, subCategory,
     snapshot: scrubSecrets(captured, pack.denyFields), screenshots, files, state: 'waiting-ai', waitingReason: 'New request', createdBy: config.user, createdAt: now, machine: config.machine, toolVersion: config.version });
   await store.append('requests', record); const relay = await publish('ai-request'); emit(); res.status(201).json({ record, relay });
 }));

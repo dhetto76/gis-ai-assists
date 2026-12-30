@@ -96,4 +96,8 @@ export const packs: DomainPack[] = [
 ];
 
 export const findPack = (id: string) => packs.find((p) => p.id === id);
+/** The pack of a request that names none (the New request form does not ask). It has the strictest denyFields. */
+export const DEFAULT_PACK = 'data-qc';
+/** The pack for a new request: the one named, or the default. Undefined when the named one does not exist. */
+export const packForRequest = (id: unknown) => findPack(id === undefined || id === null ? DEFAULT_PACK : String(id));
 export const findTool = (name: string) => packs.flatMap((p) => p.tools).find((t) => t.name === name);

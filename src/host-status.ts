@@ -36,16 +36,22 @@ export function hostLine(host: Health['host'] | undefined, sync: Health['sync'] 
   }
 }
 
+/** Why a request is back with the person when the build it was promised never reported a result. */
+export const BUILD_STALLED = 'Build did not finish: send a follow-up';
+
 /**
  * A request the AI host is working on right now shows as Running, not as waiting. This comes from the host's signal and
  * is never stored: when the host finishes, fails or goes offline, the request is back in its recorded state. A request
- * already answered in this round, or with an action to approve, keeps waiting for the person.
+ * already answered in this round, or with an action to approve, keeps waiting for the person. Without that signal, a
+ * promised version that is overdue (preparingUntil) goes back to the person, also when no new data arrives.
  */
-export function withHostWork<T extends Pick<Request, 'id' | 'state' | 'waitingReason'>>(request: T, host: Health['host'] | undefined): T & { aiWorking?: boolean } {
+export function withHostWork<T extends Pick<Request, 'id' | 'state' | 'waitingReason' | 'preparingUntil' | 'buildStalled'>>(stored: T, host: Health['host'] | undefined, now = Date.now()): T & { aiWorking?: boolean } {
+  const overdue = !!stored.preparingUntil && now >= Date.parse(stored.preparingUntil);
+  const request: T = overdue ? { ...stored, state: 'waiting-user', waitingReason: BUILD_STALLED, preparingUntil: undefined, buildStalled: true } : stored;
   if (!host?.ids?.includes(request.id)) return request;
   if (host.state === 'answering' && request.state === 'waiting-ai') return { ...request, state: 'running', waitingReason: 'AI is answering', aiWorking: true };
   // While a new version is built, the latest reply only says that it is coming: nothing for the person to do yet.
-  const nothingToApprove = request.state === 'waiting-user' && request.waitingReason === 'Reply to review';
+  const nothingToApprove = !!request.preparingUntil || !!request.buildStalled || request.state === 'waiting-user' && request.waitingReason === 'Reply to review';
   if (host.state === 'building' && (request.state === 'waiting-ai' || nothingToApprove)) return { ...request, state: 'running', waitingReason: `AI is building ${host.version ? `version ${host.version}` : 'a new version'}`, aiWorking: true };
   return request;
 }

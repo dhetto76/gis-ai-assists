@@ -5,6 +5,7 @@ import { config } from './config.js';
 import { checkRunEvidence } from './evidence.js';
 import { RoundRecordSchema, type RoundRecord } from './host-rounds.js';
 import { ActionRecordSchema, ReleaseSchema, ReplySchema, RequestSchema, RequestStatusSchema, RunRecordSchema, type ActionRecord, type Release, type Reply, type Request, type RequestStatus, type RunRecord } from './model.js';
+import { BUILD_STALLED } from '../src/host-status.js';
 
 type Collection = 'requests' | 'replies' | 'actions' | 'rounds' | 'runs' | 'releases' | 'status';
 
@@ -72,7 +73,11 @@ export function statusRefusal(verb: StatusVerb, r: Pick<Lifecycle, 'closed' | 'a
   return r.archived ? undefined : 'This request is not archived.';
 }
 
-export function deriveState(request: Request, replies: Reply[], records: ActionRecord[], lifecycle?: Lifecycle) {
+/** How long "a new version is being built" is believed without a newer reply. An interrupted build never replies. */
+export const BUILD_REPLY_LIMIT = 90 * 60_000;
+/** `preparingUntil`: a version is being built and nothing is asked of the person; the page itself shows it as stalled after that time (withHostWork). */
+export type DerivedState = { state: string; waitingReason: string; preparingUntil?: string; buildStalled?: boolean };
+export function deriveState(request: Request, replies: Reply[], records: ActionRecord[], lifecycle?: Lifecycle, now = Date.now()): DerivedState {
   if (request.state === 'closed' || lifecycle?.closed) return { state: 'closed', waitingReason: lifecycle?.archived ? 'Archived' : lifecycle?.closedBy ? `Closed by ${lifecycle.closedBy}` : 'Closed by user' };
   const lastRecord = records.at(-1); const lastReply = replies.at(-1);
   if (lastRecord?.state === 'running' || lastRecord?.state === 'approved') return { state: 'running', waitingReason: 'Action running on GIS machine' };
@@ -81,6 +86,10 @@ export function deriveState(request: Request, replies: Reply[], records: ActionR
     return { state: lastRecord.transient ? 'waiting-user' : 'waiting-ai', waitingReason: reason };
   }
   if (lastReply?.via === 'person') return { state: 'waiting-ai', waitingReason: 'Follow-up to answer' };
+  if (lastReply?.codeUpdated === 'In progress' && !lastReply.actions.length) {
+    const until = Date.parse(lastReply.at) + BUILD_REPLY_LIMIT;
+    return now < until ? { state: 'running', waitingReason: 'New version being prepared', preparingUntil: new Date(until).toISOString() } : { state: 'waiting-user', waitingReason: BUILD_STALLED, buildStalled: true };
+  }
   if (lastReply) return { state: 'waiting-user', waitingReason: lastReply.actions.length ? 'Action approval' : 'Reply to review' };
   return { state: 'waiting-ai', waitingReason: 'New request' };
 }

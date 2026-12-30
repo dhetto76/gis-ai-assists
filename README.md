@@ -44,7 +44,7 @@ GIS_AI_RELAY_ENABLED=true
 GIS_AI_RELAY_TOPIC=gis-ai-<long random text, kept private>
 ```
 
-With the relay on, signals carry only these words, never request content: `ai-request` (a message is waiting), `ai-reply` (replies were pushed; apps pull at once), and `host-idle` / `host-answering` / `host-building` (what the host is doing; `host-idle` after work, then about every 9 minutes as a heartbeat, to stay within the free ntfy.sh limit of 250 messages a day). Waiting requests and the sidebar show the host as *answering now*, *building a new version*, *online*, or *offline* when an idle host has been silent for three checks. A request the host is answering, or building a version for, shows as **Running** until the host is done with it.
+With the relay on, signals carry only these words, never request content: `ai-request` (a message is waiting), `ai-reply` (replies were pushed; apps pull at once), and `host-idle` / `host-answering` / `host-building` (what the host is doing; `host-idle` after work, then about every 9 minutes as a heartbeat, to stay within the free ntfy.sh limit of 250 messages a day). Waiting requests and the sidebar show the host as *answering now*, *building a new version*, *online*, or *offline* when an idle host has been silent for three checks. A request the host is answering, or building a version for, shows as **Running** until the host is done with it. After a reply that only says a new version is being built (`codeUpdated` is `In progress`, no actions), the request stays **Running** (*New version being prepared*) until the result arrives; after 90 minutes without one it is **Waiting for you** (*Build did not finish*).
 
 **`data/` syncs both ways through Git, with no manual commands.** `data/` must be its own repository with an upstream branch.
 
@@ -60,6 +60,10 @@ npm run cli -- inbox              # requests waiting for AI, with evidence check
 npm run cli -- evidence AI0001    # is each completed run usable as evidence?
 npm run cli -- reply reply.json   # validate and append a sectioned reply
 ```
+
+## Category of a new request
+
+**New request** asks for a category. **General** needs only the question (scope is optional). **GIS** also asks for a **Sub category** (the list is in [src/sub-categories.ts](src/sub-categories.ts); the server refuses any other value) and, optionally, the dataset, workspace and version. The sub category is stored on the request as `subCategory`, shown in its captured context, found by the search box, and included in the inbox. Domain packs are internal: they hold the tools, standing rules and deny-lists. A request that names no pack gets `data-qc` ([server/packs.ts](server/packs.ts)).
 
 ## Asking the same question again
 

@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { normalizeReply } from './reply-format.js';
 import { SCREENSHOT_NAME } from './screenshots.js';
 import { AttachmentSchema, MAX_ATTACHMENTS } from './attachments.js';
+import { GIS_SUB_CATEGORIES } from '../src/sub-categories.js';
 
 export const RequestState = z.enum(['waiting-ai', 'waiting-user', 'running', 'closed']);
 export const ActionState = z.enum(['proposed', 'approved', 'running', 'done', 'failed', 'rejected', 'cancelled']);
@@ -32,6 +33,8 @@ export const RequestSchema = z.object({
   question: z.string().min(3).max(10000), snapshot: SnapshotSchema,
   /** Scope unit shown on titles and run names, e.g. "SM + BIV". One thread per scope unit. */
   scopeTag: z.string().max(80).optional(),
+  /** What kind of GIS work a GIS request is about. Checked against the list when created (subCategoryFor), not when read, so the list can change. */
+  subCategory: z.string().max(80).optional(),
   /** Pictures attached by the asker: file names in the data folder's screenshots/. */
   screenshots: z.array(z.string().regex(SCREENSHOT_NAME)).max(6).default([]),
   /** Text files (.txt, .csv) attached by the asker, saved in the data folder's attachments/. */
@@ -65,6 +68,12 @@ export function categorize(category: unknown, source: unknown, snapshot: Record<
   if (chosen === 'gis') return { source: String(source || 'manual'), snapshot: { ...snapshot, category: 'gis' } };
   const rest = { ...snapshot }; for (const key of GIS_SNAPSHOT_FIELDS) delete rest[key];
   return { source: 'manual', snapshot: { ...rest, category: 'general' } };
+}
+
+/** The sub category to store on a new request: one of the list for a GIS request (or none, from an older client), never one on a general request. */
+export function subCategoryFor(category: unknown, value: unknown): string | undefined {
+  if (category !== 'gis' || value === undefined || value === null) return undefined;
+  return z.enum(GIS_SUB_CATEGORIES).parse(value);
 }
 
 const actionBase = {
